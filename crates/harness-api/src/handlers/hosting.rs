@@ -146,15 +146,22 @@ pub async fn delete_hosting_connection(
         .bind(id.to_string())
         .execute(&*state.db)
         .await?;
+    forget_health(&state.db, HOSTING, &id.to_string()).await;
 
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Test a hosting service connection
+/// Test a hosting service connection, remembering the result (see handlers/health.rs).
 pub async fn test_hosting_connection(
     Path(id): Path<uuid::Uuid>,
     State(state): State<AppState>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    let result = check_hosting_connection(id, &state).await?;
+    record_health(&state.db, HOSTING, &id.to_string(), result["healthy"] == true, result["message"].as_str().unwrap_or("")).await;
+    Ok(result)
+}
+
+async fn check_hosting_connection(id: uuid::Uuid, state: &AppState) -> Result<Json<serde_json::Value>, ApiError> {
     let row = sqlx::query(
         "SELECT service_type, base_url, api_token FROM hosting_connections WHERE id = ?"
     )

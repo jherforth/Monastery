@@ -3,6 +3,11 @@ import { GitBranch, Github, Gitlab, Server, Trash2, CheckCircle, XCircle, Loader
 import { useGitForge, GitForgeType, ConnectForgeRequest, GitConnection, GitRepo } from '../hooks/useGitForge';
 import type { GitBranchInfo } from '../hooks/useGitForge';
 import { useAppStore } from '../store/useAppStore';
+import { useConnectionHealth, timeAgo, type ConnectionHealth } from '../hooks/useConnectionHealth';
+
+/** A remembered check as this card's test-result line. */
+const savedResult = (h: ConnectionHealth | undefined) =>
+  h ? { healthy: h.ok, message: `${h.message} · checked ${timeAgo(h.checked_at)}` } : undefined;
 
 type WizardStep = 'select' | 'url' | 'token' | 'verify';
 type ViewMode = 'list' | 'browse' | 'push';
@@ -81,6 +86,7 @@ export function GitForgeSetup() {
   const [connectionName, setConnectionName] = useState('');
   // Keyed by connection id so the result banner shows on the card that was tested.
   const [testResult, setTestResult] = useState<{ id: string; healthy: boolean; message: string } | null>(null);
+  const health = useConnectionHealth();
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -160,10 +166,12 @@ export function GitForgeSetup() {
     }
   };
 
+  // The result is remembered on the server (useConnectionHealth); local state only holds a
+  // request that failed before reaching it.
   const handleTestConnection = async (id: string) => {
+    setTestResult(null);
     try {
-      const result = await testConnection(id);
-      setTestResult({ id, ...result });
+      await testConnection(id);
     } catch (e: any) {
       setTestResult({ id, healthy: false, message: e.message });
     }
@@ -344,7 +352,7 @@ export function GitForgeSetup() {
                   <ConnectionCard
                     key={conn.id}
                     connection={conn}
-                    testResult={testResult?.id === conn.id ? testResult : undefined}
+                    testResult={testResult?.id === conn.id ? testResult : savedResult(health.get('git', conn.id))}
                     onDelete={() => deleteConnection(conn.id)}
                     onTest={() => handleTestConnection(conn.id)}
                     onBrowse={() => handleBrowseRepos(conn)}

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Server, Database, Cloud, Loader2, CheckCircle, XCircle, Trash2, AlertTriangle, Plus, KeyRound } from 'lucide-react';
 import { useHostingServices, ConnectHostingRequest } from '../hooks/useHostingServices';
 import type { HostingServiceConnection, HostingServiceType } from '../types';
+import { useConnectionHealth, timeAgo } from '../hooks/useConnectionHealth';
 
 interface ServiceTemplate {
   type: HostingServiceType;
@@ -63,7 +64,10 @@ const SERVICE_TEMPLATES: ServiceTemplate[] = [
 export function HostingServicesTab() {
   const { connections, connectService, deleteConnection, testConnection, setTunnelToken } = useHostingServices();
   const [testingId, setTestingId] = useState<string | null>(null);
-  const [testResults, setTestResults] = useState<Record<string, { healthy: boolean; message: string }>>({});
+  // Results are remembered on the server (useConnectionHealth); this only holds a request
+  // that failed before reaching it.
+  const [testResults, setTestResults] = useState<Record<string, { healthy: boolean; message: string; checkedAt?: string }>>({});
+  const health = useConnectionHealth();
   const [connecting, setConnecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Tunnel-token editor: each platform server runs its own tunnel, so tokens attach to
@@ -140,9 +144,9 @@ export function HostingServicesTab() {
 
   const handleTest = async (id: string) => {
     setTestingId(id);
+    setTestResults(({ [id]: _, ...rest }) => rest);
     try {
-      const result = await testConnection(id);
-      setTestResults(prev => ({ ...prev, [id]: result }));
+      await testConnection(id);
     } catch (e: any) {
       setTestResults(prev => ({ ...prev, [id]: { healthy: false, message: e.message || 'Test failed' } }));
     } finally {
@@ -172,7 +176,10 @@ export function HostingServicesTab() {
       <div className="space-y-4">
         {SERVICE_TEMPLATES.map((template) => {
           const existingConn = getConnection(template.type);
-          const testResult = existingConn ? testResults[existingConn.id] : undefined;
+          const saved = existingConn ? health.get('hosting', existingConn.id) : undefined;
+          const testResult = existingConn
+            ? testResults[existingConn.id] ?? (saved && { healthy: saved.ok, message: saved.message, checkedAt: saved.checked_at })
+            : undefined;
 
           return (
             <div
@@ -218,6 +225,7 @@ export function HostingServicesTab() {
                       testResult.healthy ? 'bg-green-400/10 text-green-400' : 'bg-red-400/10 text-red-400'
                     }`}>
                       {testResult.healthy ? '✓ Connection validated' : `✗ ${testResult.message}`}
+                      {testResult.checkedAt && <span className="opacity-75"> · checked {timeAgo(testResult.checkedAt)}</span>}
                     </div>
                   )}
                   <div className="flex items-center gap-2">

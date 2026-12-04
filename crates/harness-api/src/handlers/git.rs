@@ -127,15 +127,22 @@ pub async fn delete_git_connection(
         .bind(id.to_string())
         .execute(&*state.db)
         .await?;
+    forget_health(&state.db, GIT, &id.to_string()).await;
 
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Test a Git forge connection
+/// Test a Git forge connection, remembering the result (see handlers/health.rs).
 pub async fn test_git_connection(
     Path(id): Path<uuid::Uuid>,
     State(state): State<AppState>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    let result = check_git_connection(id, &state).await?;
+    record_health(&state.db, GIT, &id.to_string(), result["healthy"] == true, result["message"].as_str().unwrap_or("")).await;
+    Ok(result)
+}
+
+async fn check_git_connection(id: uuid::Uuid, state: &AppState) -> Result<Json<serde_json::Value>, ApiError> {
     use sqlx::Row;
 
     let row = sqlx::query(

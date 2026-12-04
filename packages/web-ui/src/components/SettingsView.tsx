@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { Cpu, GitBranch, Server, X, Trash2, CheckCircle, Palette, MessageSquare, BarChart3 } from 'lucide-react';
 import { useEndpoints } from '../hooks/useEndpoints';
+import { useConnectionHealth, healthLine } from '../hooks/useConnectionHealth';
 import { useAppStore } from '../store/useAppStore';
 import { GitForgeSetup } from './GitForgeSetup';
 import { HostingServicesTab } from './HostingServicesTab';
@@ -153,19 +154,22 @@ function ModelsSection() {
   const { confirm } = useDialogs();
   const [addError, setAddError] = useState<string | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
-  const [testResults, setTestResults] = useState<Record<string, { is_healthy: boolean; message: string }>>({});
+  // Results live on the server (they survive reloads); this only holds a request that failed
+  // before reaching it.
+  const [requestErrors, setRequestErrors] = useState<Record<string, string>>({});
+  const health = useConnectionHealth();
 
   const handleTest = async (id: string) => {
     setTestingId(id);
+    setRequestErrors(({ [id]: _, ...rest }) => rest);
     try {
       const result = await testEndpoint(id);
-      setTestResults(prev => ({ ...prev, [id]: { is_healthy: result.is_healthy, message: result.message } }));
       if (result.is_healthy) {
         const ep = endpoints.find(e => e.id === id);
         if (ep) setActiveEndpoint({ id: ep.id, name: ep.name });
       }
     } catch (error) {
-      setTestResults(prev => ({ ...prev, [id]: { is_healthy: false, message: error instanceof Error ? error.message : 'Request failed' } }));
+      setRequestErrors(prev => ({ ...prev, [id]: error instanceof Error ? error.message : 'Request failed' }));
     } finally {
       setTestingId(null);
     }
@@ -184,9 +188,12 @@ function ModelsSection() {
   return (
     <div className="space-y-8">
       <section>
-        <h3 className="text-sm font-medium text-monastery-text-secondary uppercase tracking-wider mb-3">
+        <h3 className="text-sm font-medium text-monastery-text-secondary uppercase tracking-wider mb-1">
           Configured Endpoints
         </h3>
+        <p className="text-xs text-monastery-text-muted mb-3">
+          Monastery re-checks each endpoint every few minutes and after every reply, so this status stays current on its own.
+        </p>
         {isLoading ? (
           <p className="text-sm text-monastery-text-muted">Loading…</p>
         ) : endpoints.length === 0 ? (
@@ -205,9 +212,9 @@ function ModelsSection() {
                     {ep.is_favorite && <span className="text-monastery-lantern text-xs">★</span>}
                   </>
                 }
-                testResult={testResults[ep.id] !== undefined
-                  ? { ok: testResults[ep.id].is_healthy, message: testResults[ep.id].is_healthy ? '✓ Connection successful' : `✗ ${testResults[ep.id].message}` }
-                  : null}
+                testResult={requestErrors[ep.id]
+                  ? { ok: false, message: `✗ ${requestErrors[ep.id]}` }
+                  : healthLine(health.get('llm', ep.id))}
                 actions={[
                   { label: 'Validate', icon: <CheckCircle size={12} />, onClick: () => handleTest(ep.id), busy: testingId === ep.id },
                   { label: 'Delete', icon: <Trash2 size={12} />, onClick: () => handleDelete(ep.id), danger: true },

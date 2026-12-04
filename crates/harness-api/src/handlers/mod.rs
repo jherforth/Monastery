@@ -29,9 +29,11 @@ mod shell;
 mod hosting;
 mod deploy;
 mod stats;
+mod health;
 
 pub use error::*;
 pub use stats::*;
+pub use health::*;
 pub(crate) use fs::*;
 pub use models::*;
 pub use projects::*;

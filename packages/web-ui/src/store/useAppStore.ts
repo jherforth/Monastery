@@ -216,6 +216,8 @@ export const useAppStore = create<AppStore>()(
         previewCollapsed: state.previewCollapsed,
         editorCollapsed: state.editorCollapsed,
         selectedModelId: state.selectedModelId,
+        // The chosen LLM endpoint survives a reload; App re-checks it against the live list.
+        activeEndpoint: state.activeEndpoint,
         leanContext: state.leanContext,
         endpoints: state.endpoints,
       }),

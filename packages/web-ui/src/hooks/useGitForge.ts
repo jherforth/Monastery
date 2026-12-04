@@ -2,6 +2,7 @@ import { useCallback, useEffect } from 'react';
 import useSWR from 'swr';
 import { fetcher, apiPost, apiDelete } from '../lib/fetch';
 import { useAppStore } from '../store/useAppStore';
+import { refreshConnectionHealth } from './useConnectionHealth';
 
 export type GitForgeType = 'github' | 'gitlab' | 'forgejo' | 'gitea';
 
@@ -164,7 +165,9 @@ export function useGitForge(projectId?: string | null) {
     const res = await fetch(`/api/git/connections/${id}/test`, {
       method: 'POST',
     });
-    return res.json();
+    const result = await res.json();
+    refreshConnectionHealth();
+    return result;
   }, []);
 
   const listRepos = useCallback(async (connectionId: string): Promise<GitRepo[]> => {

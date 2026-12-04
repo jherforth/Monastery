@@ -1,6 +1,7 @@
 import { useCallback } from 'react';
 import useSWR from 'swr';
 import { fetcher } from '../lib/fetch';
+import { refreshConnectionHealth } from './useConnectionHealth';
 
 export interface EndpointConfig {
   id: string;
@@ -67,8 +68,10 @@ export function useEndpoints() {
       const error = await res.json().catch(() => ({ error: 'Failed to test endpoint' }));
       throw new Error(error.error || 'Failed to test endpoint');
     }
-    
-    return res.json() as Promise<TestEndpointResponse>;
+
+    const result = await res.json() as TestEndpointResponse;
+    refreshConnectionHealth();
+    return result;
   }, []);
 
   return {

@@ -234,6 +234,7 @@ pub async fn delete_endpoint(
         .bind(id.to_string())
         .execute(&*state.db)
         .await?;
+    forget_health(&state.db, LLM, &id.to_string()).await;
 
     Ok(StatusCode::NO_CONTENT)
 }
@@ -286,12 +287,8 @@ pub async fn test_endpoint(
         }
     };
 
-    let client = harness_core::LLMClient::new(endpoint_config);
-    let (is_healthy, message) = match client.health_check().await {
-        Ok(true) => (true, "Connection successful".to_string()),
-        Ok(false) => (false, "Connection failed".to_string()),
-        Err(e) => (false, e.to_string()),
-    };
+    // Remembered, so the result survives a reload (see handlers/health.rs).
+    let (is_healthy, message) = check_llm(&state.db, endpoint_config).await;
 
     Ok(Json(TestEndpointResponse {
         endpoint_id: id,

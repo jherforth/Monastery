@@ -328,6 +328,24 @@ pub async fn init_db(database_path: &Path) -> Result<SqlitePool, sqlx::Error> {
     .execute(&pool)
     .await?;
 
+    // Last known health of every connection (kind = llm | git | hosting), so a validation
+    // survives a page reload. Written by the Validate buttons, by the background LLM monitor,
+    // and by successful chats.
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS connection_health (
+            kind TEXT NOT NULL,
+            id TEXT NOT NULL,
+            ok INTEGER NOT NULL,
+            message TEXT NOT NULL DEFAULT '',
+            checked_at TEXT NOT NULL,
+            PRIMARY KEY (kind, id)
+        )
+        "#,
+    )
+    .execute(&pool)
+    .await?;
+
     // Hermes agent connections were removed in simplification Phase 3 (the chat no longer
     // routes through an agent framework; see docs/EXTERNAL_AGENTS.md).
     sqlx::query("DROP TABLE IF EXISTS hermes_connections")

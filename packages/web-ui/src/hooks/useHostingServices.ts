@@ -2,6 +2,7 @@ import { useCallback } from 'react';
 import useSWR from 'swr';
 import { fetcher, apiPost, apiDelete } from '../lib/fetch';
 import type { HostingServiceConnection, HostingServiceType } from '../types';
+import { refreshConnectionHealth } from './useConnectionHealth';
 
 export interface ConnectHostingRequest {
   name: string;
@@ -108,7 +109,9 @@ export function useHostingServices() {
     const res = await fetch(`/api/hosting/connections/${id}/test`, {
       method: 'POST',
     });
-    return res.json() as Promise<{ healthy: boolean; message: string }>;
+    const result = await res.json() as { healthy: boolean; message: string };
+    refreshConnectionHealth();
+    return result;
   }, []);
 
   /** Set (or clear, with null) the Cloudflare tunnel connector token saved on a

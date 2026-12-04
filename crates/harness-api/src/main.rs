@@ -66,7 +66,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         snapshot_service: Arc::new(snapshot_service),
         cloudflare_config_lock: Arc::new(tokio::sync::Mutex::new(())),
     };
-    
+
+    // Keep LLM endpoint health current in the background (handlers/health.rs).
+    handlers::spawn_llm_monitor(state.clone());
+
     // Configure CORS for web UI
     let cors = CorsLayer::new()
         .allow_origin(Any)
@@ -78,6 +81,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/health", get(handlers::health_check))
         .route("/api/models", get(handlers::list_models))
         .route("/api/stats", get(handlers::get_stats))
+        .route("/api/connections/health", get(handlers::list_connection_health))
         .route("/api/endpoints", get(handlers::list_endpoints))
         .route("/api/endpoints", post(handlers::add_endpoint))
         .route("/api/endpoints/:id", delete(handlers::delete_endpoint))

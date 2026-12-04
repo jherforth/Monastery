@@ -694,6 +694,8 @@ fn run_turn(mut turn: Turn, client: LLMClient, req: ChatTurnRequest) -> impl Str
         let totals = speed.totals();
         if totals.timed {
             record_turn(&turn.state.db, turn.project_id, turn.endpoint_id, &turn.model, &usage, &totals).await;
+            // A reply is the best health check there is.
+            crate::handlers::record_health(&turn.state.db, crate::handlers::LLM, &turn.endpoint_id.to_string(), true, "Answered a chat").await;
         }
         let mut usage_ev = json!({ "prompt_tokens": usage.prompt, "completion_tokens": usage.completion, "total_tokens": usage.total });
         if let (Some(u), serde_json::Value::Object(timing)) = (usage_ev.as_object_mut(), totals.fields()) {

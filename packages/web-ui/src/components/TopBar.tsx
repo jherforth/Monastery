@@ -7,6 +7,16 @@ import { SourceShipDrawer } from './SourceShipDrawer';
 import { useDialogs } from './ui/dialogs';
 import { useGitForge } from '../hooks/useGitForge';
 import type { EndpointConfig } from '../hooks/useEndpoints';
+import { useConnectionHealth, timeAgo, type ConnectionHealth } from '../hooks/useConnectionHealth';
+
+/** Green: last check passed. Red: it failed (reason in the tooltip). Grey: never checked. */
+function HealthDot({ health }: { health: ConnectionHealth | undefined }) {
+  const color = !health ? 'bg-monastery-text-muted opacity-50' : health.ok ? 'bg-status-success' : 'bg-status-error';
+  const title = !health
+    ? 'Not checked yet'
+    : `${health.ok ? 'Reachable' : 'Unreachable'}: ${health.message} (checked ${timeAgo(health.checked_at)})`;
+  return <span title={title} className={`w-2 h-2 rounded-full shrink-0 ${color}`} />;
+}
 
 interface TopBarProps {
   availableProjects?: Array<{ id: string; name: string; description?: string | null }>;
@@ -39,7 +49,8 @@ export function TopBar({ availableProjects = [], endpoints = [], availableModels
     toggleThemeMode,
     setActiveEndpoint,
   } = useAppStore();
-  
+  const llmHealth = useConnectionHealth();
+
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab | undefined>(undefined);
 
@@ -266,6 +277,7 @@ export function TopBar({ availableProjects = [], endpoints = [], availableModels
                 className="flex items-center gap-2 px-3 py-1.5 bg-monastery-dark-surface rounded-lg border border-monastery-dark-border hover:border-monastery-lantern transition-colors"
               >
                 <Brain size={16} className={activeEndpoint ? 'text-pink-400' : 'text-monastery-text-muted'} />
+                {activeEndpoint && <HealthDot health={llmHealth.get('llm', activeEndpoint.id)} />}
                 <span className="text-sm font-medium text-monastery-text-primary">
                   {activeEndpoint?.name || 'Select LLM'}
                 </span>
@@ -299,9 +311,7 @@ export function TopBar({ availableProjects = [], endpoints = [], availableModels
                           <div className="truncate">{ep.name}</div>
                           <div className="text-xs text-monastery-text-muted truncate">{ep.base_url}</div>
                         </div>
-                        {activeEndpoint?.id === ep.id && (
-                          <div className="w-2 h-2 rounded-full bg-status-success shrink-0" />
-                        )}
+                        <HealthDot health={llmHealth.get('llm', ep.id)} />
                       </button>
                     ))}
 

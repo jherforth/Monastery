@@ -11,6 +11,7 @@ import { SelfHostWizard } from './components/SelfHostWizard';
 import { useAppStore } from './store/useAppStore';
 import { useSessions } from './hooks/useSessions';
 import { useEndpoints } from './hooks/useEndpoints';
+import { useConnectionHealth } from './hooks/useConnectionHealth';
 import { useHostingServices } from './hooks/useHostingServices';
 import { useChatOrchestrator } from './hooks/useChatOrchestrator';
 import { useDialogs } from './components/ui/dialogs';
@@ -55,7 +56,19 @@ export default function App() {
   const setLeanContext = useAppStore(s => s.setLeanContext);
 
   // Endpoints for LLM selector in TopBar
-  const { endpoints } = useEndpoints();
+  const { endpoints, isLoading: endpointsLoading } = useEndpoints();
+  const llmHealth = useConnectionHealth();
+
+  // Keep a usable LLM selected without anyone pressing Validate: the saved choice if it still
+  // exists, else the first endpoint known to be up, else the first one. (It used to be set
+  // only by Validate or the top-bar picker, and was lost on every reload.)
+  useEffect(() => {
+    if (endpointsLoading || !llmHealth.loaded) return;
+    const { activeEndpoint: current, setActiveEndpoint } = useAppStore.getState();
+    if (current && endpoints.some(e => e.id === current.id)) return;
+    const pick = endpoints.find(e => llmHealth.get('llm', e.id)?.ok) ?? endpoints[0];
+    setActiveEndpoint(pick ? { id: pick.id, name: pick.name } : null);
+  }, [endpoints, endpointsLoading, llmHealth]);
   // Pocketbase: a configured connection enables the "Pocketbase backend" toggle + its URL is
   // injected into the LLM context and into deploys.
   const { connections: hostingConns } = useHostingServices();
