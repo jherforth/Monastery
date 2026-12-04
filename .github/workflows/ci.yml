@@ -1,11 +1,13 @@
 name: CI
 
-# Tests and type-checks on every push to main and every pull request. Publishes nothing —
-# image builds stay manual (docker-build.yml) on purpose.
+# Tests and type-checks on every push to main and every pull request. Publishes nothing.
+# docker-build.yml also calls this before publishing an image, so a nightly build only ships
+# when the tests pass.
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 
 jobs:
   rust:

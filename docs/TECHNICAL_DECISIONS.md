@@ -101,10 +101,12 @@ command execution is deliberately narrow:
 - Full ARM64 support for Jetson, mini PCs, and Proxmox.
 - Environment variables and UI config for easy networking (e.g., `LLM_BASE_URL=http://ollama:11434`).
 - Wizard includes examples for common side-by-side setups (harness + Ollama + PocketBase, etc.).
-- **Image publishing**: `ghcr.io/jherforth/monastery` (`docker/Dockerfile`), built by a
-  **manually-triggered** GitHub Action (`.github/workflows/docker-build.yml`) — deliberate builds
-  only, tagged `:latest` + `:alpha-v0.1.<n>`; per-commit auto-builds were rejected as version-number
-  churn.
+- **Image publishing**: `ghcr.io/jherforth/monastery` (`docker/Dockerfile`), built by
+  `.github/workflows/docker-build.yml`: **nightly** (07:00 UTC) only when the default branch has
+  commits no build tag covers yet and CI passes, or **manually** from the Actions tab. Each build is
+  tagged `:latest` + `:v<YYYY.MM.DD>-alpha` (UTC build date; a same-day rebuild gets `.2`, `.3`, …)
+  and the commit gets the same git tag. Per-commit auto-builds were rejected as version churn; a
+  date-based nightly keeps at most one version a day and none on quiet days.
 
 ## Security & Operations
 - Minimal outbound connectivity by default.

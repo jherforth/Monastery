@@ -1,38 +1,80 @@
 name: Build and Push Docker Image
 
-# Manually triggered only — auto-building on every commit made the alpha version counter
-# climb out of control with no way to signal "this build is actually worth keeping around."
-# Run this from the Actions tab (or `gh workflow run docker-build.yml`) once a change has
-# been verified, not on every push.
+# Nightly, plus on demand:
+# - Nightly (07:00 UTC): builds the default branch only if it changed since the last published
+#   build (no build tag points at the commit yet) and the CI tests pass, so quiet days publish
+#   nothing and the version list only grows when there's something new.
+# - Manual: run from the Actions tab (or `gh workflow run docker-build.yml`) to build now,
+#   whether or not anything changed.
+#
+# Versioning: v<YYYY.MM.DD>-alpha, the UTC build date (e.g. v2026.12.03-alpha). A second build
+# on the same day gets a suffix: v2026.12.03-alpha.2, .3, … Each build is pushed as that image
+# tag plus :latest, and recorded as a git tag on the commit it was built from.
 on:
+  schedule:
+    - cron: '0 7 * * *'
   workflow_dispatch:
     inputs:
-      version:
-        description: 'Patch number (e.g. "3" for v0.2.3-alpha). Leave blank to auto-increment from the latest v0.2.x-alpha git tag.'
-        required: false
-        type: string
       update_latest:
         description: 'Also update the :latest tag'
         required: true
         type: boolean
         default: true
 
+# Never let two builds race for the same version tag.
+concurrency:
+  group: docker-build
+  cancel-in-progress: false
+
 env:
   REGISTRY: ghcr.io
 
 jobs:
+  changes:
+    name: Check for changes
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      # Any build tag on this commit (date-based, or the older v0.2.x-alpha ones) means it
+      # has already shipped.
+      - name: Already built?
+        id: check
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "Manual run — building regardless of changes."
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          elif shipped=$(git tag --points-at HEAD -l 'v*-alpha*' | head -1) && [ -n "$shipped" ]; then
+            echo "No changes since ${shipped} — skipping tonight's build."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "New commits since the last build — building."
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  test:
+    name: CI
+    needs: changes
+    if: needs.changes.outputs.build == 'true'
+    uses: ./.github/workflows/ci.yml
+
   build-and-push:
+    needs: [changes, test]
+    if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-latest
     permissions:
-      # contents: write lets the workflow push the git tag that records each build,
-      # which is also what the auto-increment reads on the next run.
+      # contents: write lets the workflow push the git tag that records each build, which is
+      # also what the nightly change check reads.
       contents: write
       packages: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          # Full history + tags so the auto-increment can see existing v0.2.x-alpha tags.
           fetch-depth: 0
           fetch-tags: true
 
@@ -42,20 +84,18 @@ jobs:
         id: image
         run: echo "name=${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
 
-      # Versioning: v0.2.<patch>-alpha, matching the GitHub release tag format. With no
-      # input, the patch is one past the highest existing v0.2.x-alpha git tag — and this
-      # workflow pushes a tag for every build it publishes, so the counter only advances
-      # when an image actually ships (unlike run_number, which ticked on every dispatch).
       - name: Compute version tag
         id: version
         run: |
-          if [ -n "${{ inputs.version }}" ]; then
-            patch="${{ inputs.version }}"
-          else
-            latest=$(git tag -l 'v0.2.*-alpha' | sed -E 's/^v0\.2\.([0-9]+)-alpha$/\1/' | sort -n | tail -1)
-            patch=$(( ${latest:--1} + 1 ))
-          fi
-          echo "tag=v0.2.${patch}-alpha" >> "$GITHUB_OUTPUT"
+          base="v$(date -u +%Y.%m.%d)-alpha"
+          tag="$base"
+          n=1
+          while git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; do
+            n=$((n + 1))
+            tag="${base}.${n}"
+          done
+          echo "Version: ${tag}"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -74,22 +114,21 @@ jobs:
           file: docker/Dockerfile
           platforms: linux/amd64
           push: true
+          # Scheduled runs have no inputs: they always move :latest.
           tags: |
             ${{ env.REGISTRY }}/${{ steps.image.outputs.name }}:${{ steps.version.outputs.tag }}
-            ${{ inputs.update_latest && format('{0}/{1}:latest', env.REGISTRY, steps.image.outputs.name) || '' }}
+            ${{ (github.event_name == 'schedule' || inputs.update_latest) && format('{0}/{1}:latest', env.REGISTRY, steps.image.outputs.name) || '' }}
+          labels: |
+            org.opencontainers.image.version=${{ steps.version.outputs.tag }}
+            org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      # Record the shipped build as a git tag (skipped when the tag already exists, e.g. a
-      # rebuild of a version that has a GitHub release).
+      # Record the shipped build as a git tag on the commit it was built from.
       - name: Tag this build
         run: |
           tag="${{ steps.version.outputs.tag }}"
-          if git rev-parse "refs/tags/${tag}" >/dev/null 2>&1; then
-            echo "Tag ${tag} already exists — skipping tag push"
-          else
-            git config user.name "github-actions[bot]"
-            git config user.email "github-actions[bot]@users.noreply.github.com"
-            git tag "${tag}"
-            git push origin "${tag}"
-          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag "${tag}" "${{ github.sha }}"
+          git push origin "${tag}"
