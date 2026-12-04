@@ -1,6 +1,25 @@
 import { Folder, FileCode, ChevronRight, ChevronDown, Plus, Trash2, FilePlus, FolderPlus, Upload, RefreshCw } from 'lucide-react';
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { FileNode } from '../types';
+import { useAppStore } from '../store/useAppStore';
+import { useGitForge, GitChangeKind } from '../hooks/useGitForge';
+import { useDialogs } from './ui/dialogs';
+import { GitChangesBar } from './GitChangesBar';
+
+/** Uncommitted changes, keyed by path, plus every folder that contains one. */
+interface TreeChanges {
+  files: Map<string, GitChangeKind>;
+  dirs: Set<string>;
+}
+
+// VS Code-style markers: a letter after the name and the name tinted to match.
+const CHANGE_MARK: Record<GitChangeKind, { letter: string; color: string; label: string }> = {
+  modified: { letter: 'M', color: 'text-amber-400', label: 'Modified — not committed yet' },
+  untracked: { letter: 'U', color: 'text-green-400', label: 'New file — not committed yet' },
+  added: { letter: 'A', color: 'text-green-400', label: 'New file (staged) — not committed yet' },
+  renamed: { letter: 'R', color: 'text-green-400', label: 'Renamed — not committed yet' },
+  deleted: { letter: 'D', color: 'text-red-400', label: 'Deleted — not committed yet' },
+};
 
 interface ContextMenuState {
   visible: boolean;
@@ -18,9 +37,14 @@ interface FileTreeItemProps {
   onCreateDirectory?: (parentPath: string) => void;
   onDeleteDirectory?: (path: string) => void;
   onMoveFile?: (sourcePath: string, targetDirPath: string) => void;
+  changes: TreeChanges;
 }
 
-function FileTreeItem({ node, depth, onSelectFile, onDeleteFile, onCreateFile, onCreateDirectory, onDeleteDirectory, onMoveFile }: FileTreeItemProps) {
+function FileTreeItem({ node, depth, onSelectFile, onDeleteFile, onCreateFile, onCreateDirectory, onDeleteDirectory, onMoveFile, changes }: FileTreeItemProps) {
+  const nodePath = node.path.replace(/\\/g, '/');
+  const change = node.type === 'file' ? changes.files.get(nodePath) : undefined;
+  const mark = change ? CHANGE_MARK[change] : undefined;
+  const dirChanged = node.type === 'directory' && changes.dirs.has(nodePath);
   const [isExpanded, setIsExpanded] = useState(true);
   const [contextMenu, setContextMenu] = useState<ContextMenuState>({ visible: false, x: 0, y: 0, node: node });
   const [isDragOver, setIsDragOver] = useState(false);
@@ -102,19 +126,17 @@ function FileTreeItem({ node, depth, onSelectFile, onDeleteFile, onCreateFile, o
           <FileCode size={14} className="text-monastery-text-secondary" />
         )}
         
-        <span className="truncate">{node.name}</span>
-        
-        {node.syncStatus && node.syncStatus !== 'synced' && (
-          <span
-            className={`ml-auto w-2 h-2 rounded-full ${
-              node.syncStatus === 'modified'
-                ? 'bg-status-warning'
-                : node.syncStatus === 'new'
-                ? 'bg-status-success'
-                : 'bg-monastery-text-muted'
-            }`}
-            title={node.syncStatus}
-          />
+        <span className={`truncate ${mark ? mark.color : dirChanged ? 'text-amber-300' : ''}`} title={mark?.label}>
+          {node.name}
+        </span>
+
+        {mark && (
+          <span className={`ml-auto pl-1 text-[10px] font-semibold ${mark.color}`} title={mark.label}>
+            {mark.letter}
+          </span>
+        )}
+        {dirChanged && (
+          <span className="ml-auto w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" title="Contains changes that aren't committed yet" />
         )}
       </button>
       
@@ -175,6 +197,7 @@ function FileTreeItem({ node, depth, onSelectFile, onDeleteFile, onCreateFile, o
               onCreateDirectory={onCreateDirectory}
               onDeleteDirectory={onDeleteDirectory}
               onMoveFile={onMoveFile}
+              changes={changes}
             />
           ))}
         </div>
@@ -195,10 +218,12 @@ interface SidebarProps {
   onMoveFile?: (sourcePath: string, targetDirPath: string) => void;
   /** Re-read the project files from disk (surfaces changes made outside Monastery, e.g. by another tool).. */
   onRefreshFiles?: () => void;
+  /** After a commit from the Commit bar — the same callback the History & Ship drawer uses. */
+  onCommitComplete?: (message: string, snapshotId?: string, wasRestore?: boolean) => void;
 }
 
-export function Sidebar({ 
-  files = [], 
+export function Sidebar({
+  files = [],
   onSelectFile,
   onDeleteFile,
   onCreateFile,
@@ -207,7 +232,34 @@ export function Sidebar({
   onUploadFile,
   onMoveFile,
   onRefreshFiles,
+  onCommitComplete,
 }: SidebarProps) {
+  const projectId = useAppStore(s => s.currentProject?.id);
+  const { gitStatus, changes, commitAndPush, refreshStatus } = useGitForge(projectId);
+  const { notice } = useDialogs();
+
+  const treeChanges = useMemo<TreeChanges>(() => {
+    const tree: TreeChanges = { files: new Map(), dirs: new Set() };
+    for (const c of changes) {
+      tree.files.set(c.path, c.kind);
+      const parts = c.path.split('/');
+      for (let i = 1; i < parts.length; i++) tree.dirs.add(parts.slice(0, i).join('/'));
+    }
+    return tree;
+  }, [changes]);
+
+  // The tree was re-read (create, delete, move, upload, refresh): re-read git status with it.
+  useEffect(() => { if (projectId) refreshStatus(); }, [files, projectId, refreshStatus]);
+
+  const handleCommit = useCallback(async (message?: string) => {
+    try {
+      const r = await commitAndPush(message);
+      onCommitComplete?.(r.message, r.snapshot_id, r.wasRestore);
+    } catch (e: any) {
+      notice({ title: 'Commit & Push failed', message: String(e?.message || 'Unknown error') });
+    }
+  }, [commitAndPush, onCommitComplete, notice]);
+
   const [showCreateMenu, setShowCreateMenu] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const createMenuRef = useRef<HTMLDivElement>(null);
@@ -302,6 +354,8 @@ export function Sidebar({
                 }}
               />
             </div>
+            {/* Shows up only when there's something to commit or push. */}
+            <GitChangesBar status={gitStatus} changes={changes} commitAndPush={handleCommit} />
             {files.length > 0 ? (
               files.map((node) => (
                 <FileTreeItem
@@ -314,6 +368,7 @@ export function Sidebar({
                   onCreateDirectory={onCreateDirectory}
                   onDeleteDirectory={onDeleteDirectory}
                   onMoveFile={onMoveFile}
+                  changes={treeChanges}
                 />
               ))
             ) : (

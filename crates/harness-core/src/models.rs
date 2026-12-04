@@ -231,9 +231,33 @@ pub struct GitStatus {
     pub is_clean: bool,
     pub ahead: usize,
     pub behind: usize,
+    /// Paths with uncommitted changes, relative to the project directory.
     pub changed_files: Vec<String>,
+    /// The same changes with what kind each is — drives the file tree's markers.
+    #[serde(default)]
+    pub changes: Vec<GitFileChange>,
     pub has_remote: bool,
     pub remote_url: Option<String>,
+}
+
+/// One uncommitted change in the working tree.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitFileChange {
+    /// Relative to the project directory, forward slashes (a rename gives its new path).
+    pub path: String,
+    pub kind: GitChangeKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GitChangeKind {
+    Modified,
+    /// New and not yet tracked by git.
+    Untracked,
+    /// New and already staged.
+    Added,
+    Deleted,
+    Renamed,
 }
 
 /// Request to push project to a remote repo

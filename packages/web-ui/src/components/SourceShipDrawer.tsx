@@ -24,9 +24,8 @@ interface SourceShipDrawerProps {
  */
 export function SourceShipDrawer({ open, onClose, onCommitComplete, onRestoreComplete, onPullComplete, onOpenWizard }: SourceShipDrawerProps) {
   const currentProject = useAppStore(s => s.currentProject);
-  const lastRestoredSnapshotId = useAppStore(s => s.lastRestoredSnapshotId);
   const setLastRestoredSnapshotId = useAppStore(s => s.setLastRestoredSnapshotId);
-  const { gitStatus, pullProject } = useGitForge(currentProject?.id);
+  const { gitStatus, pullProject, commitAndPush } = useGitForge(currentProject?.id);
   const { listSnapshots, restoreSnapshot } = useSnapshots();
   const { notice } = useDialogs();
 
@@ -57,24 +56,11 @@ export function SourceShipDrawer({ open, onClose, onCommitComplete, onRestoreCom
   const handleCommitPush = async () => {
     if (!currentProject?.id) return;
     setCommitting(true);
-    const wasRestore = !!lastRestoredSnapshotId;
     try {
-      const res = await fetch(`/api/git/commit-push?project_id=${encodeURIComponent(currentProject.id)}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: wasRestore ? 'Restore from snapshot' : 'Update from Monastery' }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        // Surface the real reason — e.g. a diverged remote that needs a Pull first.
-        console.error('Commit/push failed:', data.error);
-        notice({ title: 'Commit & Push failed', message: String(data.error || 'Unknown error') });
-      } else {
-        onCommitComplete?.(data.message || 'Committed', data.snapshot_id, wasRestore);
-        setLastRestoredSnapshotId(null);
-      }
-    } catch (e) {
-      console.error('Commit/push error:', e);
+      const r = await commitAndPush();
+      onCommitComplete?.(r.message, r.snapshot_id, r.wasRestore);
+    } catch (e: any) {
+      notice({ title: 'Commit & Push failed', message: String(e?.message || 'Unknown error') });
     } finally {
       setCommitting(false);
     }

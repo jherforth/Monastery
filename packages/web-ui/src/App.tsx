@@ -446,6 +446,18 @@ export default function App() {
     }
   }, [currentProject?.id, currentFile, editorContent, markTabSaved]);
 
+  // A commit from the file tree's Commit bar or the History & Ship drawer leaves a marker in chat.
+  const handleCommitComplete = useCallback((msg: string, snapshotId?: string, wasRestore?: boolean) => {
+    const markerMsg: Message = {
+      id: `commit-${Date.now()}`,
+      role: 'system',
+      content: wasRestore ? `⏪ ${msg} — restored from snapshot` : `✅ ${msg}`,
+      timestamp: Date.now(),
+      model: snapshotId || undefined,
+    };
+    setMessages(prev => [...prev, markerMsg]);
+  }, [setMessages]);
+
   // Command palette (Ctrl+K): every action reachable by keyboard; new features land here
   // first instead of growing another button somewhere.
   const paletteCommands: CommandItem[] = [
@@ -481,18 +493,7 @@ export default function App() {
       />
       <TopBar availableProjects={availableProjects} endpoints={endpoints} availableModels={availableModels} onRefreshProjects={refreshProjects}
         onOpenWizard={() => setIsWizardOpen(true)}
-        onCommitComplete={(msg, snapshotId, wasRestore) => {
-          const markerMsg: Message = {
-            id: `commit-${Date.now()}`,
-            role: 'system',
-            content: wasRestore
-              ? `⏪ ${msg} — restored from snapshot`
-              : `✅ ${msg}`,
-            timestamp: Date.now(),
-            model: snapshotId || undefined,
-          };
-          setMessages(prev => [...prev, markerMsg]);
-        }}
+        onCommitComplete={handleCommitComplete}
         onRestoreComplete={() => {
           // Full refresh after snapshot restore
           reloadProjectState();
@@ -529,6 +530,7 @@ export default function App() {
               onUploadFile={handleUploadFile}
               onMoveFile={handleMoveFile}
               onRefreshFiles={refreshFileTree}
+              onCommitComplete={handleCommitComplete}
             />
           </div>
         </div>

@@ -5,7 +5,7 @@
 //! and `reqwest` for forge REST APIs.
 
 use crate::models::{
-    GitForgeType, GitConnection, GitRepo, GitStatus, GitBranch,
+    GitForgeType, GitConnection, GitRepo, GitStatus, GitBranch, GitFileChange, GitChangeKind,
 };
 use crate::Result;
 use serde_json::Value;
@@ -314,15 +314,18 @@ impl GitService {
         let branch = run_git(project_path, &["rev-parse", "--abbrev-ref", "HEAD"])
             .unwrap_or_else(|_| "unknown".to_string());
 
-        // Check if clean
-        let status_output = run_git(project_path, &["status", "--porcelain"])
+        // Uncommitted changes. -z: NUL-separated, unquoted paths (names with spaces or unicode
+        // come through as-is); -uall: every new file inside a new folder, not just the folder.
+        // Read untrimmed: the status column starts with a space (" M file"), and trimming it
+        // used to cut the first letter off the first path.
+        let status_output = run_git_raw(project_path, &["status", "--porcelain=v1", "-z", "-uall", "--", "."])
             .unwrap_or_default();
-        let changed_files: Vec<String> = status_output
-            .lines()
-            .filter(|l| !l.is_empty())
-            .map(|l| l[3..].to_string())
-            .collect();
-        let is_clean = changed_files.is_empty();
+        // Porcelain paths are relative to the repo root; the file tree's are relative to the
+        // project directory. They differ only when the project sits inside a bigger repo.
+        let prefix = run_git(project_path, &["rev-parse", "--show-prefix"]).unwrap_or_default();
+        let changes = parse_porcelain_z(&status_output, &prefix);
+        let changed_files: Vec<String> = changes.iter().map(|c| c.path.clone()).collect();
+        let is_clean = changes.is_empty();
 
         // Get remote info
         let remote_url = run_git(project_path, &["remote", "get-url", "origin"]).ok();
@@ -352,6 +355,7 @@ impl GitService {
             ahead,
             behind,
             changed_files,
+            changes,
             has_remote,
             remote_url,
         })
@@ -601,6 +605,50 @@ fn inject_token(remote_url: &str, token: &str) -> String {
 }
 
 /// Helper: run a git command and return trimmed stdout
+/// Parse `git status --porcelain=v1 -z` output. Each entry is `XY path\0`; a rename or copy
+/// adds its old path as one more `\0`-terminated field, which is skipped. `prefix` (from
+/// `rev-parse --show-prefix`) is stripped so paths are relative to the project directory.
+fn parse_porcelain_z(output: &str, prefix: &str) -> Vec<GitFileChange> {
+    let mut changes = Vec::new();
+    let mut fields = output.split('\0');
+    while let Some(entry) = fields.next() {
+        if entry.len() < 4 {
+            continue;
+        }
+        let (x, y) = (entry.as_bytes()[0], entry.as_bytes()[1]);
+        let kind = match (x, y) {
+            (b'?', _) => GitChangeKind::Untracked,
+            (b'R', _) | (b'C', _) => {
+                fields.next(); // the old path
+                GitChangeKind::Renamed
+            }
+            (b'D', _) | (_, b'D') => GitChangeKind::Deleted,
+            (b'A', _) => GitChangeKind::Added,
+            _ => GitChangeKind::Modified,
+        };
+        let path = &entry[3..];
+        let path = path.strip_prefix(prefix).unwrap_or(path);
+        if !path.is_empty() {
+            changes.push(GitFileChange { path: path.to_string(), kind });
+        }
+    }
+    changes
+}
+
+/// Run git and return stdout exactly as printed (`run_git` trims it).
+fn run_git_raw(cwd: &Path, args: &[&str]) -> Result<String> {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(cwd)
+        .output()
+        .map_err(|e| crate::Error::Unknown(format!("Failed to run git: {}", e)))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(crate::Error::Unknown(format!("git {} failed: {}", args.join(" "), stderr)));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
 fn run_git(cwd: &Path, args: &[&str]) -> Result<String> {
     let output = Command::new("git")
         .args(args)
@@ -614,4 +662,53 @@ fn run_git(cwd: &Path, args: &[&str]) -> Result<String> {
     }
 
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn change(path: &str, kind: GitChangeKind) -> GitFileChange {
+        GitFileChange { path: path.to_string(), kind }
+    }
+
+    #[test]
+    fn porcelain_z_parses_every_kind_and_strips_the_prefix() {
+        let out = " M site/index.html\0?? site/new dir/a b.css\0R  site/new.js\0site/old.js\0 D site/gone.txt\0A  site/staged.md\0";
+        assert_eq!(parse_porcelain_z(out, "site/"), vec![
+            change("index.html", GitChangeKind::Modified),
+            change("new dir/a b.css", GitChangeKind::Untracked),
+            change("new.js", GitChangeKind::Renamed),
+            change("gone.txt", GitChangeKind::Deleted),
+            change("staged.md", GitChangeKind::Added),
+        ]);
+    }
+
+    /// Real git: the first entry's leading status space must survive (it used to be trimmed,
+    /// turning " M index.html" into "ndex.html"), and new folders list their files.
+    #[test]
+    fn status_on_a_real_repo_keeps_full_paths() {
+        let dir = std::env::temp_dir().join(format!("monastery-git-status-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| run_git(&dir, args).unwrap();
+        git(&["init", "-q"]);
+        git(&["config", "user.email", "t@t"]);
+        git(&["config", "user.name", "t"]);
+        std::fs::write(dir.join("index.html"), "one").unwrap();
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", "init"]);
+        std::fs::write(dir.join("index.html"), "two").unwrap();
+        std::fs::create_dir_all(dir.join("css")).unwrap();
+        std::fs::write(dir.join("css/site.css"), "body{}").unwrap();
+
+        let status = GitService::git_status(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!status.is_clean);
+        assert_eq!(status.changes, vec![
+            change("index.html", GitChangeKind::Modified),
+            change("css/site.css", GitChangeKind::Untracked),
+        ]);
+        assert_eq!(status.changed_files, vec!["index.html", "css/site.css"]);
+    }
 }

@@ -15,7 +15,7 @@ pub use error::{Error, Result};
 pub use config::HarnessConfig;
 pub use models::{
     ModelInfo, ModelEndpoint, EndpointConfig,
-    GitForgeType, GitConnection, GitRepo, GitStatus,
+    GitForgeType, GitConnection, GitRepo, GitStatus, GitFileChange, GitChangeKind,
     ConnectGitForgeRequest, GitPushRequest, GitCloneRequest,
 };
 pub use llm::{LLMClient, StreamChunk, ChunkType};

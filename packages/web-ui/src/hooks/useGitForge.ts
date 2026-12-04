@@ -1,6 +1,7 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect } from 'react';
 import useSWR from 'swr';
 import { fetcher, apiPost, apiDelete } from '../lib/fetch';
+import { useAppStore } from '../store/useAppStore';
 
 export type GitForgeType = 'github' | 'gitlab' | 'forgejo' | 'gitea';
 
@@ -33,14 +34,31 @@ export interface GitBranchInfo {
   is_default: boolean;
 }
 
+export type GitChangeKind = 'modified' | 'untracked' | 'added' | 'deleted' | 'renamed';
+
+export interface GitFileChange {
+  /** Relative to the project directory (the same paths the file tree uses). */
+  path: string;
+  kind: GitChangeKind;
+}
+
 interface GitStatus {
   branch: string;
   is_clean: boolean;
   ahead: number;
   behind: number;
   changed_files: string[];
+  /** Older servers don't send this; fall back to changed_files. */
+  changes?: GitFileChange[];
   has_remote: boolean;
   remote_url: string | null;
+}
+
+interface CommitResult {
+  message: string;
+  snapshot_id?: string;
+  /** The commit records a snapshot restore (the History drawer's "Revert"). */
+  wasRestore: boolean;
 }
 
 export interface ConnectForgeRequest {
@@ -69,6 +87,8 @@ interface GitCloneRequest {
   branch?: string;
 }
 
+let statusRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+
 export function useGitForge(projectId?: string | null) {
   const { data: connections, error, mutate } = useSWR<GitConnection[]>(
     '/api/git/connections',
@@ -96,6 +116,38 @@ export function useGitForge(projectId?: string | null) {
       onSuccess: (data) => { mutateStatus(data, { revalidate: false }); },
     }
   );
+
+  // Re-read status as soon as files change (AI writes, saves, pulls, restores) rather than
+  // waiting for the next poll, so the file tree's change markers and Commit bar keep up.
+  // One shared debounce: several mounted copies of this hook, and a burst of writes in one AI
+  // turn, still make a single status request.
+  useEffect(() => {
+    if (!projectId) return;
+    const refresh = () => {
+      clearTimeout(statusRefreshTimer);
+      statusRefreshTimer = setTimeout(() => { mutateStatus(); }, 400);
+    };
+    window.addEventListener('monastery:files-written', refresh);
+    return () => window.removeEventListener('monastery:files-written', refresh);
+  }, [projectId, mutateStatus]);
+
+  /** Commit everything and push (the server snapshots first and rebases in remote commits). */
+  const commitAndPush = useCallback(async (message?: string): Promise<CommitResult> => {
+    if (!projectId) throw new Error('No project selected');
+    const { lastRestoredSnapshotId, setLastRestoredSnapshotId } = useAppStore.getState();
+    const wasRestore = !!lastRestoredSnapshotId;
+    const res = await fetch(`/api/git/commit-push?project_id=${encodeURIComponent(projectId)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: message?.trim() || (wasRestore ? 'Restore from snapshot' : 'Update from Monastery') }),
+    });
+    const data = await res.json().catch(() => ({}));
+    await mutateStatus();
+    // Surface the real reason — e.g. a diverged remote that needs a Pull first.
+    if (!res.ok) throw new Error(String(data.error || 'Commit & Push failed'));
+    setLastRestoredSnapshotId(null);
+    return { message: data.message || 'Committed', snapshot_id: data.snapshot_id || undefined, wasRestore };
+  }, [projectId, mutateStatus]);
 
   const connectForge = useCallback(async (req: ConnectForgeRequest) => {
     const result = await apiPost('/api/git/connections', req, 'Failed to connect');
@@ -181,8 +233,11 @@ export function useGitForge(projectId?: string | null) {
     listBranches,
     pushProject,
     pullProject,
+    commitAndPush,
     cloneRepo,
     refreshConnections: mutate,
+    /** Status as one entry per changed path, from `changes` or (older servers) `changed_files`. */
+    changes: gitStatus ? (gitStatus.changes ?? gitStatus.changed_files.map(path => ({ path, kind: 'modified' as const }))) : [],
     refreshStatus: mutateStatus,
   };
 }

@@ -53,7 +53,6 @@ export interface FileNode {
   path: string;
   type: 'file' | 'directory';
   children?: FileNode[];
-  syncStatus?: 'synced' | 'modified' | 'new';
 }
 
 export interface LLMEndpoint {
