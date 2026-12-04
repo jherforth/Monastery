@@ -1,4 +1,5 @@
 import { useAppStore } from '../store/useAppStore';
+import { isDarkTheme } from '../lib/themes';
 
 interface ThuribleSpinnerProps {
   size?: number;
@@ -6,7 +7,7 @@ interface ThuribleSpinnerProps {
 
 export function ThuribleSpinner({ size = 28 }: ThuribleSpinnerProps) {
   const theme = useAppStore(s => s.theme);
-  const logoSrc = theme === 'monastery-dark' ? '/images/logoDark.svg' : '/images/logoLight.svg';
+  const logoSrc = isDarkTheme(theme) ? '/images/logoDark.svg' : '/images/logoLight.svg';
 
   // Sound wave rings — each ring is a circle that radiates outward
   const waveRings = [0, 1, 2, 3];

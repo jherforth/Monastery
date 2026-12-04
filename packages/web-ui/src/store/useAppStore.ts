@@ -1,6 +1,17 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { AppState, Message, LLMEndpoint, Project, Session, SnapshotSummary, SnapshotDetail } from '../types';
+import { ThemeId, ThemeMode, DEFAULT_THEME, isThemeId, themeById, applyThemeAttr } from '../lib/themes';
+
+/** What the chat shows under and inside replies (Settings → Chat). All on by default. */
+export interface ChatDisplay {
+  tokens: boolean;
+  speed: boolean;
+  firstToken: boolean;
+  reasoning: boolean;
+}
+
+const defaultChatDisplay: ChatDisplay = { tokens: true, speed: true, firstToken: true, reasoning: true };
 
 // Chat + Preview is the default workspace (the editor opens from the top-bar Code toggle), so
 // the chat gets a comfortable share and the preview takes the rest.
@@ -23,7 +34,13 @@ interface AppStore extends AppState {
   addMessage: (message: Message) => void;
   updateEndpoint: (endpoint: LLMEndpoint) => void;
   setActiveEndpoint: (endpoint: { id: string; name: string } | null) => void;
-  setTheme: (theme: 'monastery-dark' | 'scriptorium-light') => void;
+  setTheme: (theme: ThemeId) => void;
+  /** The last theme used in each mode, so the top bar's sun/moon flips back to it. */
+  lastThemeByMode: Record<ThemeMode, ThemeId>;
+  /** Flip between the last dark and the last light theme. */
+  toggleThemeMode: () => void;
+  chatDisplay: ChatDisplay;
+  setChatDisplay: (patch: Partial<ChatDisplay>) => void;
   toggleSidebar: () => void;
   togglePreview: () => void;
   /** The code editor pane has its own visibility, independent of the file-tree sidebar. */
@@ -113,10 +130,19 @@ export const useAppStore = create<AppStore>()(
         } : null,
       }),
       
+      // The attribute is set before the state update, so anything reacting to the new theme
+      // (the code editor reads CSS variables) already sees its colours.
       setTheme: (theme) => {
-        document.documentElement.setAttribute('data-theme', theme);
-        set({ theme });
+        applyThemeAttr(theme);
+        set((state) => ({ theme, lastThemeByMode: { ...state.lastThemeByMode, [themeById(theme).mode]: theme } }));
       },
+      lastThemeByMode: { ...DEFAULT_THEME },
+      toggleThemeMode: () => {
+        const { theme, lastThemeByMode, setTheme } = useAppStore.getState();
+        setTheme(lastThemeByMode[themeById(theme).mode === 'dark' ? 'light' : 'dark']);
+      },
+      chatDisplay: defaultChatDisplay,
+      setChatDisplay: (patch) => set((state) => ({ chatDisplay: { ...state.chatDisplay, ...patch } })),
       
       toggleSidebar: () => set((state) => ({ 
         sidebarCollapsed: !state.sidebarCollapsed 
@@ -158,19 +184,33 @@ export const useAppStore = create<AppStore>()(
     }),
     {
       name: 'monastery-storage',
-      version: 2,
+      version: 3,
       // v0 → v1: open the preview pane once for existing users, who all have
       // previewCollapsed: true persisted from when collapsed was the default.
       // v1 → v2: Preview became the primary pane — hide the editor once (Code toggle reopens it).
+      // v2 → v3: more themes — an id this build doesn't know falls back to the default.
       migrate: (persisted: any, version) => {
         if (!persisted) return persisted;
         let next = persisted;
         if (version < 1) next = { ...next, previewCollapsed: false };
         if (version < 2) next = { ...next, editorCollapsed: true };
+        if (version < 3 && !isThemeId(next.theme)) next = { ...next, theme: DEFAULT_THEME.dark };
         return next;
       },
+      // Older saved state lacks the newer keys; fill them from the defaults.
+      merge: (persisted: any, current) => ({
+        ...current,
+        ...persisted,
+        theme: isThemeId(persisted?.theme) ? persisted.theme : current.theme,
+        lastThemeByMode: { ...current.lastThemeByMode, ...persisted?.lastThemeByMode },
+        chatDisplay: { ...current.chatDisplay, ...persisted?.chatDisplay },
+      }),
+      // Apply the saved theme before first paint, not after React's first effect.
+      onRehydrateStorage: () => (state) => { if (state) applyThemeAttr(state.theme); },
       partialize: (state) => ({
         theme: state.theme,
+        lastThemeByMode: state.lastThemeByMode,
+        chatDisplay: state.chatDisplay,
         paneLayout: state.paneLayout,
         sidebarCollapsed: state.sidebarCollapsed,
         previewCollapsed: state.previewCollapsed,

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { FolderGit2, Brain, Settings, ChevronLeft, ChevronRight, ArrowDown, Monitor, MonitorOff, Sun, Moon, ChevronDown, Cpu, Plus, Trash2, Code, Rocket, History } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
+import { isDarkTheme } from '../lib/themes';
 import { SettingsView, type SettingsTab } from './SettingsView';
 import { SourceShipDrawer } from './SourceShipDrawer';
 import { useDialogs } from './ui/dialogs';
@@ -35,7 +36,7 @@ export function TopBar({ availableProjects = [], endpoints = [], availableModels
     previewCollapsed,
     editorCollapsed,
     theme,
-    setTheme,
+    toggleThemeMode,
     setActiveEndpoint,
   } = useAppStore();
   
@@ -162,7 +163,7 @@ export function TopBar({ availableProjects = [], endpoints = [], availableModels
           
           <div className="flex items-center gap-2">
             <img
-              src={theme === 'monastery-dark' ? '/images/logoDark.svg' : '/images/logoLight.svg'}
+              src={isDarkTheme(theme) ? '/images/logoDark.svg' : '/images/logoLight.svg'}
               alt="Monastery"
               className="w-8 h-8"
             />
@@ -436,11 +437,11 @@ export function TopBar({ availableProjects = [], endpoints = [], availableModels
           )}
 
           <button
-            onClick={() => setTheme(theme === 'monastery-dark' ? 'scriptorium-light' : 'monastery-dark')}
+            onClick={toggleThemeMode}
             className="p-2 hover:bg-monastery-dark-surface rounded-lg transition-colors"
-            title={theme === 'monastery-dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            title={`${isDarkTheme(theme) ? 'Switch to light mode' : 'Switch to dark mode'} (more themes in Settings → Appearance)`}
           >
-            {theme === 'monastery-dark' ? <Sun size={18} /> : <Moon size={18} />}
+            {isDarkTheme(theme) ? <Sun size={18} /> : <Moon size={18} />}
           </button>
 
           <button

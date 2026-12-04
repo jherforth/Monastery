@@ -28,8 +28,10 @@ mod preview;
 mod shell;
 mod hosting;
 mod deploy;
+mod stats;
 
 pub use error::*;
+pub use stats::*;
 pub(crate) use fs::*;
 pub use models::*;
 pub use projects::*;

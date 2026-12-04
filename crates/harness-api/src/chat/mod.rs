@@ -122,11 +122,14 @@ pub async fn project_chat(
     if req.model.trim().is_empty() {
         return Err(ApiError::Config("No model selected".into()));
     }
-    let client = LLMClient::new(resolve_endpoint(&state, req.endpoint_id).await?);
+    let endpoint = resolve_endpoint(&state, req.endpoint_id).await?;
+    let endpoint_id = endpoint.id;
+    let client = LLMClient::new(endpoint);
     let name = dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let turn = Turn {
         state,
         project_id,
+        endpoint_id,
         dir,
         name,
         mode: req.mode,
@@ -189,10 +192,123 @@ impl Usage {
     }
 }
 
+/// Generation speed across every model request of a turn (first reply, continuations, <read>
+/// rounds — not the edit-retry side call). Each request is timed from its first token to its
+/// last, so prompt processing doesn't drag the rate down; that wait is reported separately as
+/// the first request's time to first token.
+#[derive(Default)]
+struct Speed {
+    requests: u64,
+    /// Content + reasoning chunks streamed: the token count when the endpoint reports none
+    /// (OpenAI-compatible servers usually send about one token per chunk).
+    chunks: u64,
+    /// completion_tokens the endpoint reported for these requests.
+    reported: u64,
+    gen: std::time::Duration,
+    first_token: Option<std::time::Duration>,
+}
+
+/// Timing of one request in progress.
+struct RequestClock {
+    sent: std::time::Instant,
+    first: Option<std::time::Instant>,
+    last: Option<std::time::Instant>,
+}
+
+impl RequestClock {
+    fn start() -> Self {
+        Self { sent: std::time::Instant::now(), first: None, last: None }
+    }
+    fn token(&mut self, speed: &mut Speed) {
+        let now = std::time::Instant::now();
+        self.first.get_or_insert(now);
+        self.last = Some(now);
+        speed.chunks += 1;
+    }
+    fn finish(self, speed: &mut Speed) {
+        let (Some(first), Some(last)) = (self.first, self.last) else { return };
+        speed.requests += 1;
+        speed.gen += last - first;
+        speed.first_token.get_or_insert(first - self.sent);
+    }
+}
+
+impl Speed {
+    fn report(&mut self, raw: &str) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(raw) {
+            self.reported += v["completion_tokens"].as_u64().unwrap_or(0);
+        }
+    }
+    /// The turn's speed figures. The first token of each request comes before its timed
+    /// span, so it isn't counted in the rate (`decoded` is what the rate divides).
+    fn totals(&self) -> SpeedTotals {
+        let estimated = self.reported == 0;
+        let tokens = if estimated { self.chunks } else { self.reported };
+        let secs = self.gen.as_secs_f64();
+        let decoded = tokens.saturating_sub(self.requests);
+        SpeedTotals {
+            timed: self.requests > 0,
+            decoded,
+            generation_ms: self.gen.as_millis() as u64,
+            first_token_ms: self.first_token.map(|d| d.as_millis() as u64),
+            tokens_per_second: (secs >= 0.05 && decoded > 0).then(|| (decoded as f64 / secs * 10.0).round() / 10.0),
+            estimated,
+        }
+    }
+}
+
+struct SpeedTotals {
+    /// At least one request produced tokens.
+    timed: bool,
+    decoded: u64,
+    generation_ms: u64,
+    first_token_ms: Option<u64>,
+    tokens_per_second: Option<f64>,
+    estimated: bool,
+}
+
+impl SpeedTotals {
+    /// The usage event's timing fields.
+    fn fields(&self) -> serde_json::Value {
+        json!({
+            "tokens_per_second": self.tokens_per_second,
+            "generation_ms": self.generation_ms,
+            "first_token_ms": self.first_token_ms,
+            "speed_estimated": self.estimated,
+        })
+    }
+}
+
+/// One turn_stats row for Settings → Stats. Best-effort: stats never fail a chat.
+async fn record_turn(db: &sqlx::SqlitePool, project_id: Uuid, endpoint_id: Uuid, model: &str, usage: &Usage, t: &SpeedTotals) {
+    let result = sqlx::query(
+        "INSERT INTO turn_stats (id, project_id, endpoint_id, model, prompt_tokens, completion_tokens, decoded_tokens, generation_ms, first_token_ms, tokens_per_second, speed_estimated, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(project_id.to_string())
+    .bind(endpoint_id.to_string())
+    .bind(model)
+    .bind(usage.prompt as i64)
+    .bind(usage.completion as i64)
+    .bind(t.decoded as i64)
+    .bind(t.generation_ms as i64)
+    .bind(t.first_token_ms.map(|v| v as i64))
+    .bind(t.tokens_per_second)
+    .bind(t.estimated as i64)
+    .bind(chrono::Utc::now().to_rfc3339())
+    .execute(db)
+    .await;
+    if let Err(e) = result {
+        tracing::warn!("Couldn't record turn stats: {}", e);
+    }
+}
+
 /// Per-turn state shared by the streaming loop and the action handlers.
 struct Turn {
     state: AppState,
     project_id: Uuid,
+    /// The endpoint actually used (the request's, or the default) — recorded in turn_stats.
+    endpoint_id: Uuid,
     dir: PathBuf,
     name: String,
     mode: Mode,
@@ -432,6 +548,7 @@ fn run_turn(mut turn: Turn, client: LLMClient, req: ChatTurnRequest) -> impl Str
         }
 
         let mut usage = Usage::default();
+        let mut speed = Speed::default();
         let mut read_rounds = 0;
         loop {
             let mut reads: Vec<String> = Vec::new();
@@ -447,6 +564,7 @@ fn run_turn(mut turn: Turn, client: LLMClient, req: ChatTurnRequest) -> impl Str
                 }
                 let mut messages = vec![to_openai("system", turn.system_prompt().await)];
                 messages.extend(alternate_roles(&tail).into_iter().map(|(r, c)| to_openai(&r, c)));
+                let mut clock = RequestClock::start();
                 let mut llm = match client.chat_stream(messages, turn.model.clone()).await {
                     Ok(s) => s,
                     Err(e) => {
@@ -471,24 +589,33 @@ fn run_turn(mut turn: Turn, client: LLMClient, req: ChatTurnRequest) -> impl Str
                             yield ev("error", json!({ "message": format!("The model's stream broke off: {}", e) }));
                             return;
                         }
-                        Some(Ok(chunk)) => match chunk.chunk_type {
-                            ChunkType::Content => match held.as_mut() {
-                                Some(buf) => {
-                                    buf.push_str(&chunk.content);
-                                    if buf.len() < STITCH_LOOKAHEAD { continue; }
-                                    let stitched = stitch_continuation(&segment, buf, inside_tag);
-                                    held = None;
-                                    (stitched, false)
-                                }
-                                None => (chunk.content, false),
-                            },
-                            ChunkType::Reasoning => {
-                                yield ev("reasoning", json!({ "text": chunk.content }));
-                                continue;
+                        Some(Ok(chunk)) => {
+                            if matches!(chunk.chunk_type, ChunkType::Content | ChunkType::Reasoning) {
+                                clock.token(&mut speed);
                             }
-                            ChunkType::FinishReason => { finish = chunk.content; continue; }
-                            ChunkType::Usage => { usage.add(&chunk.content); continue; }
-                        },
+                            match chunk.chunk_type {
+                                ChunkType::Content => match held.as_mut() {
+                                    Some(buf) => {
+                                        buf.push_str(&chunk.content);
+                                        if buf.len() < STITCH_LOOKAHEAD { continue; }
+                                        let stitched = stitch_continuation(&segment, buf, inside_tag);
+                                        held = None;
+                                        (stitched, false)
+                                    }
+                                    None => (chunk.content, false),
+                                },
+                                ChunkType::Reasoning => {
+                                    yield ev("reasoning", json!({ "text": chunk.content }));
+                                    continue;
+                                }
+                                ChunkType::FinishReason => { finish = chunk.content; continue; }
+                                ChunkType::Usage => {
+                                    usage.add(&chunk.content);
+                                    speed.report(&chunk.content);
+                                    continue;
+                                }
+                            }
+                        }
                     };
                     if !delta.is_empty() {
                         segment.push_str(&delta);
@@ -506,6 +633,7 @@ fn run_turn(mut turn: Turn, client: LLMClient, req: ChatTurnRequest) -> impl Str
                     }
                     if ended { break; }
                 }
+                clock.finish(&mut speed);
                 if finish == "length" && continuations < MAX_CONTINUATIONS {
                     continuations += 1;
                     continuing = true;
@@ -563,7 +691,43 @@ fn run_turn(mut turn: Turn, client: LLMClient, req: ChatTurnRequest) -> impl Str
             yield ev("segment", json!({}));
         }
 
-        yield ev("usage", json!({ "prompt_tokens": usage.prompt, "completion_tokens": usage.completion, "total_tokens": usage.total }));
+        let totals = speed.totals();
+        if totals.timed {
+            record_turn(&turn.state.db, turn.project_id, turn.endpoint_id, &turn.model, &usage, &totals).await;
+        }
+        let mut usage_ev = json!({ "prompt_tokens": usage.prompt, "completion_tokens": usage.completion, "total_tokens": usage.total });
+        if let (Some(u), serde_json::Value::Object(timing)) = (usage_ev.as_object_mut(), totals.fields()) {
+            u.extend(timing);
+        }
+        yield ev("usage", usage_ev);
         yield ev("done", json!({}));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn speed(requests: u64, chunks: u64, reported: u64, gen_ms: u64) -> Speed {
+        Speed { requests, chunks, reported, gen: Duration::from_millis(gen_ms), first_token: Some(Duration::from_millis(1500)) }
+    }
+
+    #[test]
+    fn rate_uses_reported_tokens_and_skips_each_requests_first_token() {
+        // Two requests, 202 tokens reported, 10 s of generation: 200 decoded tokens → 20 tok/s.
+        let f = speed(2, 150, 202, 10_000).totals().fields();
+        assert_eq!(f["tokens_per_second"], 20.0);
+        assert_eq!(f["speed_estimated"], false);
+        assert_eq!(f["first_token_ms"], 1500);
+    }
+
+    #[test]
+    fn rate_falls_back_to_chunks_and_needs_a_measurable_span() {
+        let f = speed(1, 51, 0, 5_000).totals().fields();
+        assert_eq!(f["tokens_per_second"], 10.0);
+        assert_eq!(f["speed_estimated"], true);
+        // A one-token reply has no span to measure.
+        assert!(speed(1, 1, 0, 0).totals().fields()["tokens_per_second"].is_null());
     }
 }

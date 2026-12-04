@@ -11,7 +11,7 @@
   --color-lantern: #F4A460;
   --color-amber: #FFBF00;
   
-  /* Dark mode base — deep navy blue. The border is a low-alpha blue-grey rather than a
+  /* Night Office (default) — deep navy. The border is a low-alpha blue-grey rather than a
      solid color: it reads as definition on raised surfaces (menus, cards) but recedes on
      flat chrome, so pane seams stop looking like ruled lines. */
   --bg-primary: #0A1628;
@@ -21,18 +21,77 @@
   --text-primary: #E6EDF3;
   --text-secondary: #8B949E;
   --text-muted: #6E7681;
-  
+  --body-gradient: linear-gradient(180deg, #0A1628 0%, #0D1C33 40%, #0F1D32 100%);
+  --scrollbar-thumb: rgba(148, 166, 196, 0.28);
+
+  /* Accents as RGB triplets so Tailwind's opacity modifiers work (bg-monastery-pine/20).
+     pine = primary (buttons, active states), forest = its hover/deep shade,
+     lantern = highlight (icons, links, the cursor). */
+  --accent-pine: 30 107 78;
+  --accent-forest: 10 61 42;
+  --accent-lantern: 244 164 96;
+
   /* Status colors */
   --status-success: #2EA043;
   --status-warning: #D29922;
   --status-error: #F85149;
-  
+
   /* Typography */
   --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', 'Fira Code', monospace;
 }
 
-/* Light mode theme - Scriptorium */
+/* Every theme below is listed in src/lib/themes.ts (name, dark/light, preview swatches). */
+
+/* Vespers — warm plum dusk, wine accents, candle gold */
+[data-theme="vespers"] {
+  --bg-primary: #1A1218;
+  --bg-secondary: #221820;
+  --bg-tertiary: #2E2029;
+  --border-color: rgba(214, 180, 170, 0.14);
+  --text-primary: #F2E6E0;
+  --text-secondary: #B39A98;
+  --text-muted: #85706F;
+  --body-gradient: linear-gradient(180deg, #1A1218 0%, #1E151C 40%, #221820 100%);
+  --scrollbar-thumb: rgba(214, 180, 170, 0.26);
+  --accent-pine: 142 59 83;
+  --accent-forest: 106 43 62;
+  --accent-lantern: 232 180 90;
+}
+
+/* Cloister — neutral graphite, sage, warm stone */
+[data-theme="cloister"] {
+  --bg-primary: #141619;
+  --bg-secondary: #1B1E22;
+  --bg-tertiary: #252A30;
+  --border-color: rgba(170, 180, 190, 0.13);
+  --text-primary: #E4E7EA;
+  --text-secondary: #9BA3AB;
+  --text-muted: #6D757D;
+  --body-gradient: linear-gradient(180deg, #141619 0%, #181B1F 40%, #1B1E22 100%);
+  --scrollbar-thumb: rgba(170, 180, 190, 0.26);
+  --accent-pine: 94 140 106;
+  --accent-forest: 63 100 73;
+  --accent-lantern: 217 179 140;
+}
+
+/* Abbey Garden — deep forest green, moss, honey */
+[data-theme="abbey-garden"] {
+  --bg-primary: #0D1A14;
+  --bg-secondary: #12231B;
+  --bg-tertiary: #1A3125;
+  --border-color: rgba(160, 200, 170, 0.13);
+  --text-primary: #E3EEE6;
+  --text-secondary: #93AA9B;
+  --text-muted: #6B8274;
+  --body-gradient: linear-gradient(180deg, #0D1A14 0%, #10201A 40%, #12231B 100%);
+  --scrollbar-thumb: rgba(160, 200, 170, 0.26);
+  --accent-pine: 78 138 62;
+  --accent-forest: 47 90 37;
+  --accent-lantern: 233 185 73;
+}
+
+/* Scriptorium — light, clean daylight blues */
 [data-theme="scriptorium-light"] {
   --bg-primary: #F0F4FA;
   --bg-secondary: #FFFFFF;
@@ -41,11 +100,24 @@
   --text-primary: #0A1628;
   --text-secondary: #3A4A5C;
   --text-muted: #6B7B8D;
+  --body-gradient: linear-gradient(180deg, #FFFFFF 0%, #F0F4FA 60%, #E8EEF6 100%);
+  --scrollbar-thumb: rgba(20, 40, 70, 0.22);
 }
 
-[data-theme="scriptorium-light"] body {
-  background: linear-gradient(180deg, #FFFFFF 0%, #F0F4FA 60%, #E8EEF6 100%);
-  background-attachment: fixed;
+/* Vellum — light, warm parchment, oxblood ink, ochre */
+[data-theme="vellum"] {
+  --bg-primary: #F6F0E4;
+  --bg-secondary: #FFFBF3;
+  --bg-tertiary: #F1E8D8;
+  --border-color: rgba(90, 60, 30, 0.14);
+  --text-primary: #2B1D14;
+  --text-secondary: #5C4636;
+  --text-muted: #8A7464;
+  --body-gradient: linear-gradient(180deg, #FFFBF3 0%, #F6F0E4 60%, #EFE6D4 100%);
+  --scrollbar-thumb: rgba(90, 60, 30, 0.24);
+  --accent-pine: 139 46 46;
+  --accent-forest: 94 30 30;
+  --accent-lantern: 192 127 31;
 }
 
 * {
@@ -61,7 +133,7 @@ html, body, #root {
 
 body {
   font-family: var(--font-sans);
-  background: linear-gradient(180deg, #0A1628 0%, #0D1C33 40%, #0F1D32 100%);
+  background: var(--body-gradient);
   background-attachment: fixed;
   color: var(--text-primary);
   line-height: 1.6;
@@ -86,7 +158,7 @@ code, pre, .monaco-editor {
 ::-webkit-scrollbar-thumb {
   /* Slightly stronger than --border-color so the thumb stays findable now that the
      border token is low-alpha. */
-  background: rgba(148, 166, 196, 0.28);
+  background: var(--scrollbar-thumb);
   border-radius: 4px;
 }
 
@@ -96,7 +168,7 @@ code, pre, .monaco-editor {
 
 /* Focus styles for accessibility */
 :focus-visible {
-  outline: 2px solid var(--color-lantern);
+  outline: 2px solid rgb(var(--accent-lantern));
   outline-offset: 2px;
 }
 

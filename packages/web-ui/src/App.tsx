@@ -16,6 +16,7 @@ import { useChatOrchestrator } from './hooks/useChatOrchestrator';
 import { useDialogs } from './components/ui/dialogs';
 import { CommandPalette, type CommandItem } from './components/CommandPalette';
 import { Message, FileNode } from './types';
+import { THEMES, isDarkTheme } from './lib/themes';
 
 // Flatten the file tree into plain file paths for the command palette's quick-open.
 const flattenFiles = (nodes: FileNode[]): string[] =>
@@ -24,7 +25,7 @@ const flattenFiles = (nodes: FileNode[]): string[] =>
 export default function App() {
   const {
     sidebarCollapsed, previewCollapsed, editorCollapsed, paneLayout, updatePaneLayout,
-    theme, setTheme, toggleSidebar, togglePreview, toggleEditor, currentProject, setCurrentProject,
+    theme, setTheme, toggleThemeMode, toggleSidebar, togglePreview, toggleEditor, currentProject, setCurrentProject,
   } = useAppStore();
   const { confirm, promptText } = useDialogs();
 
@@ -476,7 +477,13 @@ export default function App() {
     { id: 'toggle-sidebar', section: 'Layout', label: `${sidebarCollapsed ? 'Show' : 'Hide'} file tree`, run: toggleSidebar },
     { id: 'toggle-editor', section: 'Layout', label: `${editorCollapsed ? 'Show' : 'Hide'} code editor`, run: toggleEditor },
     { id: 'toggle-preview', section: 'Layout', label: `${previewCollapsed ? 'Show' : 'Hide'} preview pane`, run: togglePreview },
-    { id: 'toggle-theme', section: 'Layout', label: `Switch to ${theme === 'monastery-dark' ? 'light' : 'dark'} theme`, run: () => setTheme(theme === 'monastery-dark' ? 'scriptorium-light' : 'monastery-dark') },
+    { id: 'toggle-theme', section: 'Layout', label: `Switch to ${isDarkTheme(theme) ? 'light' : 'dark'} theme`, run: toggleThemeMode },
+    ...THEMES.filter(t => t.id !== theme).map(t => ({
+      id: `theme-${t.id}`, section: 'Layout', label: `Theme: ${t.label}`, keywords: `colour color appearance ${t.mode}`, run: () => setTheme(t.id),
+    })),
+    { id: 'settings-appearance', section: 'Settings', label: 'Settings: Appearance', keywords: 'theme colour color dark light', run: () => window.dispatchEvent(new CustomEvent('monastery:open-settings', { detail: { tab: 'appearance' } })) },
+    { id: 'settings-chat', section: 'Settings', label: 'Settings: Chat display', keywords: 'tokens speed tok/s thinking reasoning lean context', run: () => window.dispatchEvent(new CustomEvent('monastery:open-settings', { detail: { tab: 'chat' } })) },
+    { id: 'settings-stats', section: 'Settings', label: 'Settings: Stats', keywords: 'statistics usage speed tok/s models messages', run: () => window.dispatchEvent(new CustomEvent('monastery:open-settings', { detail: { tab: 'stats' } })) },
     { id: 'settings-llm', section: 'Settings', label: 'Settings: Models', keywords: 'llm endpoint ollama', run: () => window.dispatchEvent(new CustomEvent('monastery:open-settings', { detail: { tab: 'llm' } })) },
     { id: 'settings-git', section: 'Settings', label: 'Settings: Git Forges', keywords: 'github gitlab forgejo gitea', run: () => window.dispatchEvent(new CustomEvent('monastery:open-settings', { detail: { tab: 'git' } })) },
     { id: 'settings-hosting', section: 'Settings', label: 'Settings: Hosting', keywords: 'dokploy coolify pocketbase', run: () => window.dispatchEvent(new CustomEvent('monastery:open-settings', { detail: { tab: 'hosting' } })) },

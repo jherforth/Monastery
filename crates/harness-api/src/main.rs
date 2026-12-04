@@ -77,6 +77,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = Router::new()
         .route("/api/health", get(handlers::health_check))
         .route("/api/models", get(handlers::list_models))
+        .route("/api/stats", get(handlers::get_stats))
         .route("/api/endpoints", get(handlers::list_endpoints))
         .route("/api/endpoints", post(handlers::add_endpoint))
         .route("/api/endpoints/:id", delete(handlers::delete_endpoint))

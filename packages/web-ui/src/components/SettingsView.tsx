@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react';
-import { Cpu, GitBranch, Server, X, Trash2, CheckCircle } from 'lucide-react';
+import { useState, useEffect, useRef } from 'react';
+import { Cpu, GitBranch, Server, X, Trash2, CheckCircle, Palette, MessageSquare, BarChart3 } from 'lucide-react';
 import { useEndpoints } from '../hooks/useEndpoints';
 import { useAppStore } from '../store/useAppStore';
 import { GitForgeSetup } from './GitForgeSetup';
@@ -8,9 +8,13 @@ import { ConnectionForm } from './ui/ConnectionForm';
 import { ConnectionCard } from './ui/ConnectionCard';
 import { StatusBadge } from './ui/StatusBadge';
 import { useDialogs } from './ui/dialogs';
+import { AppearanceSection } from './settings/AppearanceSection';
+import { ChatSection } from './settings/ChatSection';
+import { StatsSection } from './settings/StatsSection';
 
-/** Section ids keep the legacy tab names — the monastery:open-settings event contract. */
-export type SettingsTab = 'llm' | 'git' | 'hosting';
+/** Section ids are the monastery:open-settings deep-link contract (llm/git/hosting are the
+ *  original tab names, kept so existing links still land). */
+export type SettingsTab = 'appearance' | 'chat' | 'stats' | 'llm' | 'git' | 'hosting';
 
 interface SettingsViewProps {
   isOpen: boolean;
@@ -19,25 +23,37 @@ interface SettingsViewProps {
   initialTab?: SettingsTab;
 }
 
-const SECTIONS: Array<{ id: SettingsTab; label: string; icon: typeof Cpu; blurb: string }> = [
-  { id: 'llm', label: 'Models', icon: Cpu, blurb: 'LLM endpoints Monastery can chat through' },
-  { id: 'git', label: 'Git Forges', icon: GitBranch, blurb: 'GitHub, GitLab, Forgejo, Gitea' },
-  { id: 'hosting', label: 'Hosting', icon: Server, blurb: 'Dokploy, Coolify, Pocketbase' },
+interface SectionDef { id: SettingsTab; label: string; icon: typeof Cpu; blurb: string }
+
+const GROUPS: Array<{ title: string; sections: SectionDef[] }> = [
+  { title: 'Workspace', sections: [
+    { id: 'appearance', label: 'Appearance', icon: Palette, blurb: 'Colour themes for the whole workbench, code editor included' },
+    { id: 'chat', label: 'Chat', icon: MessageSquare, blurb: 'What replies show, and what the model is sent' },
+    { id: 'stats', label: 'Stats', icon: BarChart3, blurb: 'Usage and model speed across all projects' },
+  ] },
+  { title: 'Connections', sections: [
+    { id: 'llm', label: 'Models', icon: Cpu, blurb: 'LLM endpoints Monastery can chat through' },
+    { id: 'git', label: 'Git Forges', icon: GitBranch, blurb: 'GitHub, GitLab, Forgejo, Gitea' },
+    { id: 'hosting', label: 'Hosting', icon: Server, blurb: 'Dokploy, Coolify, Pocketbase' },
+  ] },
 ];
+const SECTIONS = GROUPS.flatMap(g => g.sections);
 
 /**
- * Settings is a full-screen sectioned view (not a cramped modal): one home for every
- * connection type, each section built on the shared ConnectionForm/Card primitives.
+ * Settings: a centred modal with a section rail on the left. One home for preferences
+ * (Workspace) and every connection type (Connections, built on the shared
+ * ConnectionForm/Card primitives).
  */
 export function SettingsView({ isOpen, onClose, initialTab }: SettingsViewProps) {
   const [section, setSection] = useState<SettingsTab>('llm');
+  const pressedBackdrop = useRef(false);
 
   // Honor deep links each time the view opens with a requested section.
   useEffect(() => {
     if (isOpen && initialTab) setSection(initialTab);
   }, [isOpen, initialTab]);
 
-  // Escape closes, like any full-screen view.
+  // Escape closes.
   useEffect(() => {
     if (!isOpen) return;
     const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
@@ -47,53 +63,79 @@ export function SettingsView({ isOpen, onClose, initialTab }: SettingsViewProps)
 
   if (!isOpen) return null;
 
-  const active = SECTIONS.find(s => s.id === section)!;
+  const active = SECTIONS.find(s => s.id === section) ?? SECTIONS[0];
 
   return (
-    <div className="fixed inset-0 z-40 bg-monastery-dark-bg flex flex-col">
-      {/* Header */}
-      <div className="flex items-center justify-between px-6 py-4 border-b border-monastery-dark-border shrink-0">
-        <div>
-          <h2 className="text-lg font-semibold text-monastery-text-primary">Settings</h2>
-          <p className="text-xs text-monastery-text-muted">{active.blurb}</p>
-        </div>
-        <button
-          onClick={onClose}
-          className="p-2 hover:bg-monastery-dark-surface rounded-lg transition-colors text-monastery-text-secondary"
-          title="Close settings (Esc)"
-        >
-          <X size={18} />
-        </button>
-      </div>
-
-      <div className="flex-1 flex overflow-hidden">
-        {/* Section nav */}
-        <nav className="w-52 border-r border-monastery-dark-border p-3 space-y-1 shrink-0">
-          {SECTIONS.map(s => {
-            const Icon = s.icon;
-            return (
-              <button
-                key={s.id}
-                onClick={() => setSection(s.id)}
-                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors ${
-                  section === s.id
-                    ? 'bg-monastery-dark-surface text-monastery-text-primary font-medium'
-                    : 'text-monastery-text-secondary hover:bg-monastery-dark-surface hover:text-monastery-text-primary'
-                }`}
-              >
-                <Icon size={15} className={section === s.id ? 'text-monastery-lantern' : ''} />
-                {s.label}
-              </button>
-            );
-          })}
+    <div
+      className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in"
+      // Close only on a click that both starts and ends on the backdrop — a text selection
+      // dragged out of a field must not close Settings mid-edit.
+      onMouseDown={(e) => { pressedBackdrop.current = e.target === e.currentTarget; }}
+      onClick={(e) => { if (pressedBackdrop.current && e.target === e.currentTarget) onClose(); }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Settings"
+        className="w-[min(980px,96vw)] h-[min(700px,90vh)] flex rounded-2xl overflow-hidden bg-monastery-dark-surface border border-monastery-dark-border shadow-2xl animate-settings-in"
+      >
+        {/* Section rail */}
+        <nav className="w-56 shrink-0 bg-monastery-dark-bg flex flex-col p-3">
+          <div className="px-3 pt-2 pb-4">
+            <h2 className="text-base font-semibold text-monastery-text-primary">Settings</h2>
+          </div>
+          <div className="space-y-5 overflow-y-auto">
+            {GROUPS.map(g => (
+              <div key={g.title}>
+                <div className="px-3 mb-1.5 text-[10px] font-medium uppercase tracking-wider text-monastery-text-muted">{g.title}</div>
+                <div className="space-y-0.5">
+                  {g.sections.map(s => {
+                    const Icon = s.icon;
+                    const on = s.id === active.id;
+                    return (
+                      <button
+                        key={s.id}
+                        onClick={() => setSection(s.id)}
+                        aria-current={on ? 'page' : undefined}
+                        className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors ${
+                          on
+                            ? 'bg-monastery-pine/15 text-monastery-text-primary font-medium'
+                            : 'text-monastery-text-secondary hover:bg-monastery-dark-tertiary hover:text-monastery-text-primary'
+                        }`}
+                      >
+                        <Icon size={15} className={on ? 'text-monastery-lantern' : ''} />
+                        {s.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
         </nav>
 
-        {/* Section content */}
-        <div className="flex-1 overflow-y-auto p-6">
-          <div className="max-w-2xl">
-            {section === 'llm' && <ModelsSection />}
-            {section === 'git' && <GitForgeSetup />}
-            {section === 'hosting' && <HostingServicesTab />}
+        {/* Section */}
+        <div className="flex-1 min-w-0 flex flex-col">
+          <div className="flex items-start justify-between gap-4 px-7 pt-6 pb-4 shrink-0">
+            <div>
+              <h3 className="text-lg font-semibold text-monastery-text-primary">{active.label}</h3>
+              <p className="text-xs text-monastery-text-muted mt-0.5">{active.blurb}</p>
+            </div>
+            <button
+              onClick={onClose}
+              className="p-1.5 -mr-2 hover:bg-monastery-dark-tertiary rounded-lg transition-colors text-monastery-text-secondary"
+              title="Close settings (Esc)"
+            >
+              <X size={18} />
+            </button>
+          </div>
+          <div className="flex-1 overflow-y-auto px-7 pb-7">
+            {active.id === 'appearance' && <AppearanceSection />}
+            {active.id === 'chat' && <ChatSection />}
+            {active.id === 'stats' && <StatsSection />}
+            {active.id === 'llm' && <ModelsSection />}
+            {active.id === 'git' && <GitForgeSetup />}
+            {active.id === 'hosting' && <HostingServicesTab />}
           </div>
         </div>
       </div>

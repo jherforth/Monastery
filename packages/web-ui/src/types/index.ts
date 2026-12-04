@@ -1,3 +1,5 @@
+import type { ThemeId } from '../lib/themes';
+
 export interface Message {
   id: string;
   role: 'user' | 'assistant' | 'system';
@@ -14,7 +16,16 @@ export interface Message {
   truncated?: boolean;
   /** Accumulated token usage across the initial response + any continuations (when the
    *  endpoint reports it via stream_options.include_usage). */
-  usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+  usage?: {
+    prompt_tokens?: number; completion_tokens?: number; total_tokens?: number;
+    /** Generation speed, timed on the server from each request's first token to its last. */
+    tokens_per_second?: number | null;
+    generation_ms?: number;
+    /** Wait for the first token — mostly prompt processing, the big cost on small hardware. */
+    first_token_ms?: number | null;
+    /** No token count from the endpoint: the rate counts streamed chunks instead. */
+    speed_estimated?: boolean;
+  };
   /** 'discuss' on messages sent/answered in Discuss mode: the reply is never applied to files,
    *  and a plan in it gets a "Build this plan" button. Absent = Build mode. */
   mode?: 'discuss';
@@ -125,7 +136,7 @@ export interface AppState {
   activeEndpoint: LLMEndpoint | null;
   resourceUsage: ResourceUsage | null;
   integrations: HomelabIntegration[];
-  theme: 'monastery-dark' | 'scriptorium-light';
+  theme: ThemeId;
   sidebarCollapsed: boolean;
   previewCollapsed: boolean;
   paneLayout: {

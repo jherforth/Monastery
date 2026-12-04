@@ -1,4 +1,5 @@
 import { useAppStore } from '../store/useAppStore';
+import { isDarkTheme } from '../lib/themes';
 
 interface SpinnerProps {
   size?: number;
@@ -6,7 +7,7 @@ interface SpinnerProps {
 
 export function Spinner({ size = 28 }: SpinnerProps) {
   const theme = useAppStore(s => s.theme);
-  const logoSrc = theme === 'monastery-dark' ? '/images/logoDark.svg' : '/images/logoLight.svg';
+  const logoSrc = isDarkTheme(theme) ? '/images/logoDark.svg' : '/images/logoLight.svg';
 
   const waveRings = [0, 1, 2, 3];
 

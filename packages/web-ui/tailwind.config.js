@@ -16,12 +16,13 @@ export default {
           'text-primary': 'var(--text-primary)',
           'text-secondary': 'var(--text-secondary)',
           'text-muted': 'var(--text-muted)',
-          // Brand colors (static — same in both themes)
-          'forest': '#0A3D2A',
-          'pine': '#1E6B4E',
+          // Accents follow the theme (RGB triplets, so opacity modifiers like /20 work)
+          'forest': 'rgb(var(--accent-forest) / <alpha-value>)',
+          'pine': 'rgb(var(--accent-pine) / <alpha-value>)',
+          'lantern': 'rgb(var(--accent-lantern) / <alpha-value>)',
+          // Static brand colors
           'parchment': '#F5F0E8',
           'sand': '#D4C3A3',
-          'lantern': '#F4A460',
           'amber': '#FFBF00',
           // Status
           'status-success': 'var(--status-success)',
@@ -37,8 +38,13 @@ export default {
         'fade-in': 'fadeIn 0.3s ease-in-out',
         'slide-in': 'slideIn 0.3s ease-out',
         'pulse-soft': 'pulseSoft 2s infinite',
+        'settings-in': 'settingsIn 0.18s ease-out',
       },
       keyframes: {
+        settingsIn: {
+          '0%': { transform: 'scale(0.98) translateY(6px)', opacity: '0' },
+          '100%': { transform: 'scale(1) translateY(0)', opacity: '1' },
+        },
         fadeIn: {
           '0%': { opacity: '0' },
           '100%': { opacity: '1' },

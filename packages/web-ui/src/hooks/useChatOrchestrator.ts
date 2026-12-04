@@ -172,7 +172,7 @@ export function useChatOrchestrator(deps: ChatOrchestratorDeps) {
             patch(bubble, () => ({ truncated: true }));
             break;
           case 'usage':
-            if (d.total_tokens) patch(bubble, () => ({ usage: d }));
+            if (d.total_tokens || d.tokens_per_second) patch(bubble, () => ({ usage: d }));
             break;
           case 'error':
             post({ role: 'system', content: `⚠️ ${d.message}` });

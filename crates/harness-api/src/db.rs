@@ -305,6 +305,29 @@ pub async fn init_db(database_path: &Path) -> Result<SqlitePool, sqlx::Error> {
     .execute(&pool)
     .await?;
 
+    // One row per chat turn: tokens and generation speed, recorded by the chat engine for
+    // Settings → Stats (per-model tok/s). Speed wasn't timed before this table existed.
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS turn_stats (
+            id TEXT PRIMARY KEY,
+            project_id TEXT,
+            endpoint_id TEXT,
+            model TEXT NOT NULL,
+            prompt_tokens INTEGER NOT NULL DEFAULT 0,
+            completion_tokens INTEGER NOT NULL DEFAULT 0,
+            decoded_tokens INTEGER NOT NULL DEFAULT 0,
+            generation_ms INTEGER NOT NULL DEFAULT 0,
+            first_token_ms INTEGER,
+            tokens_per_second REAL,
+            speed_estimated INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        )
+        "#,
+    )
+    .execute(&pool)
+    .await?;
+
     // Hermes agent connections were removed in simplification Phase 3 (the chat no longer
     // routes through an agent framework; see docs/EXTERNAL_AGENTS.md).
     sqlx::query("DROP TABLE IF EXISTS hermes_connections")

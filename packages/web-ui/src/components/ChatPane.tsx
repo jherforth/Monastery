@@ -1,11 +1,37 @@
 import { useState, useRef, useEffect } from 'react';
-import { Send, Paperclip, X, StopCircle, Copy, Check, RotateCcw, Brain, ChevronDown, ChevronRight, Loader2, Coins, MessageSquare, Plus, Trash2, SlidersHorizontal, Hammer, Lightbulb, Play, FileCode, FilePen, FileSearch } from 'lucide-react';
+import { Send, Paperclip, X, StopCircle, Copy, Check, RotateCcw, Brain, ChevronDown, ChevronRight, Loader2, Coins, MessageSquare, Plus, Trash2, SlidersHorizontal, Hammer, Lightbulb, Play, FileCode, FilePen, FileSearch, Zap } from 'lucide-react';
 import { Message, Attachment, SessionInfo } from '../types';
 import { DiffCard } from './DiffCard';
 import { useAppStore } from '../store/useAppStore';
+import { isDarkTheme } from '../lib/themes';
 import { useSnapshots } from '../hooks/useSnapshots';
 import type { ChatMode } from '../hooks/useChatOrchestrator';
 import { Spinner } from './Spinner';
+
+const secs = (ms: number) => `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)}s`;
+
+/** "🪙 1,234 tokens · ⚡ 7.3 tok/s · first token 12s", details on hover. Each part can be
+ *  switched off in Settings → Chat; with nothing to show, the line isn't rendered. */
+function UsageLine({ usage }: { usage: NonNullable<Message['usage']> }) {
+  const show = useAppStore(s => s.chatDisplay);
+  const { total_tokens, prompt_tokens, completion_tokens, tokens_per_second: tps, first_token_ms, generation_ms, speed_estimated } = usage;
+  const tokens = show.tokens && !!total_tokens;
+  const speed = show.speed && !!tps;
+  const firstToken = show.firstToken && first_token_ms != null;
+  if (!tokens && !speed && !firstToken) return null;
+  const details = [
+    total_tokens ? `Prompt ${prompt_tokens ?? '?'} · completion ${completion_tokens ?? '?'} tokens` : 'The endpoint reported no token counts',
+    tps ? `Generation: ${tps} tokens/s over ${secs(generation_ms ?? 0)}${speed_estimated ? ' (estimated from streamed chunks)' : ''}` : '',
+    first_token_ms != null ? `First token after ${secs(first_token_ms)} (prompt processing + queue)` : '',
+  ].filter(Boolean).join('\n');
+  return (
+    <div className="mt-1.5 flex items-center gap-2 text-[11px] text-monastery-text-muted" title={details}>
+      {tokens && <span className="flex items-center gap-1"><Coins size={11} /> {total_tokens!.toLocaleString()} tokens</span>}
+      {speed && <span className="flex items-center gap-1"><Zap size={11} /> {speed_estimated ? '≈' : ''}{tps} tok/s</span>}
+      {firstToken && <span>first token {secs(first_token_ms!)}</span>}
+    </div>
+  );
+}
 
 // Fence languages that mean "a command to run" (a path-tagged block like ```bash:setup.sh is a
 // file write instead, so it never matches these exactly).
@@ -157,6 +183,7 @@ export function ChatPane({
     }`;
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const { activeEndpoint, theme } = useAppStore();
+  const showReasoning = useAppStore(s => s.chatDisplay.reasoning);
   const { restoreSnapshot } = useSnapshots();
   const [revertingId, setRevertingId] = useState<string | null>(null);
 
@@ -471,7 +498,7 @@ export function ChatPane({
             <div className="text-center max-w-lg px-6">
               {/* Monastery Logo */}
               <img
-                src={theme === 'monastery-dark' ? '/images/logoDark.svg' : '/images/logoLight.svg'}
+                src={isDarkTheme(theme) ? '/images/logoDark.svg' : '/images/logoLight.svg'}
                 alt="Monastery"
                 className="w-16 h-16 mx-auto mb-6"
               />
@@ -596,7 +623,7 @@ export function ChatPane({
                   </div>
                 )}
                 {/* Reasoning window for assistant messages */}
-                {message.role === 'assistant' && message.reasoning && (
+                {message.role === 'assistant' && message.reasoning && showReasoning && (
                   <ReasoningWindow reasoning={message.reasoning} />
                 )}
                 <div className={`text-sm ${message.role === 'system' ? 'text-monastery-text-secondary' : ''}`}>
@@ -618,12 +645,9 @@ export function ChatPane({
                 {message.fileChanges && message.fileChanges.map(change => (
                   <DiffCard key={change.path} change={change} />
                 ))}
-                {/* Token usage for the turn (when the endpoint reports it). */}
-                {message.role === 'assistant' && message.usage?.total_tokens ? (
-                  <div className="mt-1.5 flex items-center gap-1 text-[11px] text-monastery-text-muted"
-                    title={`prompt ${message.usage.prompt_tokens ?? '?'} · completion ${message.usage.completion_tokens ?? '?'}`}>
-                    <Coins size={11} /> {message.usage.total_tokens.toLocaleString()} tokens
-                  </div>
+                {/* Token usage (when the endpoint reports it) and generation speed for the turn. */}
+                {message.role === 'assistant' && (message.usage?.total_tokens || message.usage?.tokens_per_second) ? (
+                  <UsageLine usage={message.usage} />
                 ) : null}
                 {/* Manual Continue button — the reply is still cut off after the server's automatic
                     continuations (or the user hit Stop). */}

@@ -1,5 +1,7 @@
-import Editor, { OnMount } from '@monaco-editor/react';
+import Editor, { useMonaco, type Monaco } from '@monaco-editor/react';
+import { useEffect } from 'react';
 import { useAppStore } from '../store/useAppStore';
+import { isDarkTheme } from '../lib/themes';
 
 interface CodeEditorProps {
   value: string;
@@ -8,55 +10,65 @@ interface CodeEditorProps {
   readOnly?: boolean;
 }
 
-export function CodeEditor({ 
-  value, 
-  language = 'typescript', 
+/** '#0A1628' stays as-is; an accent triplet like '30 107 78' becomes '#1e6b4e'. */
+function cssColor(name: string): string {
+  const raw = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  if (raw.startsWith('#')) return raw;
+  const rgb = raw.split(/\s+/).map(Number);
+  if (rgb.length !== 3 || rgb.some(Number.isNaN)) return '#888888';
+  return '#' + rgb.map(n => n.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * A Monaco theme built from the app theme's live CSS variables, so every app theme restyles
+ * the editor without a hand-written editor palette. Named per app theme, so switching themes
+ * is just setTheme on an already-defined name. The <html> data-theme attribute must already
+ * point at `themeId` (the store's setTheme sets it before React re-renders).
+ */
+function defineEditorTheme(monaco: Monaco, themeId: string): string {
+  const name = `monastery-${themeId}`;
+  const dark = isDarkTheme(themeId);
+  const hex = (n: string) => cssColor(n).slice(1);
+  const pine = cssColor('--accent-pine');
+  monaco.editor.defineTheme(name, {
+    base: dark ? 'vs-dark' : 'vs',
+    inherit: true,
+    rules: [
+      { token: 'comment', foreground: hex('--text-muted'), fontStyle: 'italic' },
+      { token: 'string', foreground: hex('--accent-lantern') },
+      { token: 'keyword', foreground: pine.slice(1), fontStyle: 'bold' },
+      { token: 'function', foreground: dark ? '5DADE2' : '1F6FB2' },
+      { token: 'variable', foreground: hex('--text-primary') },
+      { token: 'type', foreground: dark ? 'D4C3A3' : '8A6A3A', fontStyle: 'italic' },
+    ],
+    colors: {
+      'editor.background': cssColor('--bg-primary'),
+      'editor.foreground': cssColor('--text-primary'),
+      'editor.lineHighlightBackground': cssColor('--bg-tertiary'),
+      'editorLineNumber.foreground': cssColor('--text-muted'),
+      'editorCursor.foreground': cssColor('--accent-lantern'),
+      'editor.selectionBackground': `${pine}55`,
+      'editor.inactiveSelectionBackground': `${pine}28`,
+      'scrollbarSlider.background': `${cssColor('--text-muted')}44`,
+      'scrollbarSlider.hoverBackground': `${cssColor('--text-muted')}88`,
+    },
+  });
+  return name;
+}
+
+export function CodeEditor({
+  value,
+  language = 'typescript',
   onChange,
-  readOnly = false 
+  readOnly = false
 }: CodeEditorProps) {
-  const { theme } = useAppStore();
+  const theme = useAppStore(s => s.theme);
+  const monaco = useMonaco();
 
-  const handleEditorMount: OnMount = (editor, monaco) => {
-    // Configure editor options
-    editor.updateOptions({
-      minimap: { enabled: true },
-      fontSize: 14,
-      lineNumbers: 'on',
-      renderWhitespace: 'selection',
-      wordWrap: 'on',
-      automaticLayout: true,
-      scrollBeyondLastLine: false,
-      smoothScrolling: true,
-      cursorBlinking: 'smooth',
-      cursorSmoothCaretAnimation: 'on',
-    });
-
-    // Define Monastery theme for Monaco
-    monaco.editor.defineTheme('monastery-dark', {
-      base: 'vs-dark',
-      inherit: true,
-      rules: [
-        { token: 'comment', foreground: '6E7681' },
-        { token: 'string', foreground: 'F4A460' },
-        { token: 'keyword', foreground: '1E6B4E', fontStyle: 'bold' },
-        { token: 'function', foreground: '5DADE2' },
-        { token: 'variable', foreground: 'E6EDF3' },
-        { token: 'type', foreground: 'D4C3A3', fontStyle: 'italic' },
-      ],
-      colors: {
-        'editor.background': '#0D1117',
-        'editor.foreground': '#E6EDF3',
-        'editor.lineHighlightBackground': '#161B22',
-        'editorCursor.foreground': '#F4A460',
-        'editor.selectionBackground': '#1E6B4E40',
-        'editor.inactiveSelectionBackground': '#1E6B4E20',
-        'scrollbarSlider.background': '#30363D',
-        'scrollbarSlider.hoverBackground': '#6E7681',
-      },
-    });
-
-    monaco.editor.setTheme(theme === 'monastery-dark' ? 'monastery-dark' : 'vs-light');
-  };
+  // Follow theme changes while the editor is open.
+  useEffect(() => {
+    if (monaco) monaco.editor.setTheme(defineEditorTheme(monaco, theme));
+  }, [monaco, theme]);
 
   return (
     <div className="h-full w-full">
@@ -65,7 +77,7 @@ export function CodeEditor({
         language={language}
         value={value}
         onChange={(newValue) => onChange?.(newValue || '')}
-        onMount={handleEditorMount}
+        beforeMount={(m) => { defineEditorTheme(m, theme); }}
         options={{
           readOnly,
           minimap: { enabled: true },
@@ -79,7 +91,7 @@ export function CodeEditor({
           cursorBlinking: 'smooth',
           cursorSmoothCaretAnimation: 'on',
         }}
-        theme={theme === 'monastery-dark' ? 'monastery-dark' : 'vs-light'}
+        theme={`monastery-${theme}`}
       />
     </div>
   );
