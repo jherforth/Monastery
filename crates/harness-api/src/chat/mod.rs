@@ -48,7 +48,7 @@ use crate::handlers::{
 };
 use crate::AppState;
 use parser::{stitch_continuation, Action, ActionParser, STITCH_LOOKAHEAD};
-use prompt::{load_project, looks_like_untagged_code, sanitize_assistant_history, system_prompt, ProjectView, PromptInput, CONTINUE_PROMPT};
+use prompt::{alternate_roles, load_project, looks_like_untagged_code, sanitize_assistant_history, system_prompt, ProjectView, PromptInput, CONTINUE_PROMPT};
 
 /// Automatic continuations per assistant message when the model hits its output-token limit.
 /// Capped on purpose — unbounded continuation once burned real API credit.
@@ -100,6 +100,14 @@ pub struct ChatTurnRequest {
     /// Files the model `<read>` earlier in the session (kept in context for large projects).
     #[serde(default)]
     pub working_set: Vec<String>,
+    /// Send the harness's own notes ("✅ Wrote…", failed edits, errors) to the model. Off is the
+    /// composer's "Lean context" switch, for small local models short on context.
+    #[serde(default = "default_true")]
+    pub include_notes: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 pub async fn project_chat(
@@ -388,8 +396,13 @@ impl Turn {
 fn run_turn(mut turn: Turn, client: LLMClient, req: ChatTurnRequest) -> impl Stream<Item = Ev> {
     async_stream::stream! {
         // The conversation the model sees (after the system prompt). Older assistant replies have
-        // their file contents collapsed so stale copies can't compete with PROJECT FILES.
-        let mut convo: Vec<(String, String)> = req.history.iter().map(|m| {
+        // their file contents collapsed so stale copies can't compete with PROJECT FILES. The
+        // UI's "system" notes stay as they are here; alternate_roles folds them into user turns
+        // when the request is built (strict templates allow a system message only first) — or
+        // are dropped here when the user switched on Lean context.
+        let mut convo: Vec<(String, String)> = req.history.iter()
+            .filter(|m| req.include_notes || m.role != "system")
+            .map(|m| {
             let role = if m.role == "assistant" { "assistant" } else if m.role == "system" { "system" } else { "user" };
             let content = if role == "assistant" { sanitize_assistant_history(&m.content) } else { m.content.clone() };
             (role.to_string(), content)
@@ -427,12 +440,13 @@ fn run_turn(mut turn: Turn, client: LLMClient, req: ChatTurnRequest) -> impl Str
             let mut finish;
             turn.changed_in_segment = false;
             loop {
-                let mut messages = vec![to_openai("system", turn.system_prompt().await)];
-                messages.extend(convo.iter().map(|(r, c)| to_openai(r, c.clone())));
+                let mut tail = convo.clone();
                 if continuing {
-                    messages.push(to_openai("assistant", segment.clone()));
-                    messages.push(to_openai("user", CONTINUE_PROMPT.to_string()));
+                    tail.push(("assistant".to_string(), segment.clone()));
+                    tail.push(("user".to_string(), CONTINUE_PROMPT.to_string()));
                 }
+                let mut messages = vec![to_openai("system", turn.system_prompt().await)];
+                messages.extend(alternate_roles(&tail).into_iter().map(|(r, c)| to_openai(&r, c)));
                 let mut llm = match client.chat_stream(messages, turn.model.clone()).await {
                     Ok(s) => s,
                     Err(e) => {

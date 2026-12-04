@@ -207,6 +207,30 @@ pub fn sanitize_assistant_history(content: &str) -> String {
     strip_tool_markup(&collapsed)
 }
 
+/// Shape the conversation (everything after the system prompt) for the strictest chat templates:
+/// llama.cpp/jinja-based servers such as kindi reject a system message anywhere but first, and
+/// many require user and assistant to alternate. The harness's own notes (role "system" in the
+/// UI's history: "✅ Wrote…", failed edits, errors) become bracketed notes in the user turn, and
+/// consecutive same-role messages (a note before the next request, a failed turn, a reply split
+/// by a <read> round) are merged into one.
+pub fn alternate_roles(convo: &[(String, String)]) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for (role, content) in convo {
+        let (role, content) = match role.as_str() {
+            "system" => ("user", format!("[Harness note: {}]", content.trim())),
+            r => (r, content.clone()),
+        };
+        match out.last_mut() {
+            Some((r, c)) if r == role => {
+                c.push_str("\n\n");
+                c.push_str(&content);
+            }
+            _ => out.push((role.to_string(), content)),
+        }
+    }
+    out
+}
+
 /// `<tag path="p">…</tag>` → `[verb p]`; a tag still open at the end → `[verb p — cut off]`.
 fn collapse_tag(text: &str, tag: &str, verb: &str) -> String {
     let open = format!("<{}", tag);
@@ -328,6 +352,35 @@ mod tests {
             files: files.iter().map(|(p, c)| (p.to_string(), c.to_string())).collect(),
             tree: files.iter().map(|(p, _)| p.to_string()).collect(),
         }
+    }
+
+    #[test]
+    fn harness_notes_and_repeated_roles_fold_into_alternating_turns() {
+        let c = |r: &str, t: &str| (r.to_string(), t.to_string());
+        let convo = vec![
+            c("user", "build it"),
+            c("assistant", "part one"),
+            c("assistant", "part two"),
+            c("system", "✅ Wrote `index.html`"),
+            c("user", "make it blue"),
+            c("system", "⚠️ LLM request failed"),
+            c("user", "try again"),
+        ];
+        assert_eq!(alternate_roles(&convo), vec![
+            c("user", "build it"),
+            c("assistant", "part one\n\npart two"),
+            c("user", "[Harness note: ✅ Wrote `index.html`]\n\nmake it blue\n\n[Harness note: ⚠️ LLM request failed]\n\ntry again"),
+        ]);
+    }
+
+    #[test]
+    fn dropped_notes_still_leave_alternating_turns() {
+        // Lean context: notes are filtered out before alternate_roles, so a failed turn leaves
+        // two user messages in a row, which must still merge.
+        let c = |r: &str, t: &str| (r.to_string(), t.to_string());
+        let convo: Vec<_> = [c("user", "make it blue"), c("system", "⚠️ LLM request failed"), c("user", "try again")]
+            .into_iter().filter(|(r, _)| r != "system").collect();
+        assert_eq!(alternate_roles(&convo), vec![c("user", "make it blue\n\ntry again")]);
     }
 
     #[test]

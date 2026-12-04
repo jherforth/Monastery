@@ -50,6 +50,8 @@ export default function App() {
   const [isWizardOpen, setIsWizardOpen] = useState(false);
   const [availableModels, setAvailableModels] = useState<Array<{ id: string; name?: string }>>([]);
   const activeEndpoint = useAppStore(s => s.activeEndpoint);
+  const leanContext = useAppStore(s => s.leanContext);
+  const setLeanContext = useAppStore(s => s.setLeanContext);
 
   // Endpoints for LLM selector in TopBar
   const { endpoints } = useEndpoints();
@@ -111,17 +113,26 @@ export default function App() {
     updateTabContentByPath,
   });
 
-  // Composer "Context" options: every available toggle skill from the registry — a new skill
-  // in lib/skills.ts shows up here with zero UI changes. (The popover hides when there are none.)
-  const contextToggles: ComposerToggle[] = SKILLS
-    .filter(s => s.trigger === 'toggle' && (!s.available || s.available({ pocketbaseUrl: pocketbaseConn?.base_url })))
-    .map(s => ({
-      id: s.id,
-      label: s.label,
-      description: s.description,
-      active: activeSkillIds.includes(s.id),
-      onToggle: (on: boolean) => toggleSkill(s.id, on),
-    }));
+  // Composer "Context" options: the built-in Lean context switch, then every available toggle
+  // skill from the registry — a new skill in lib/skills.ts shows up here with zero UI changes.
+  const contextToggles: ComposerToggle[] = [
+    {
+      id: 'lean-context',
+      label: 'Lean context',
+      description: "Don't send harness notes (wrote / edit failed / errors) to the model — saves context on small local models.",
+      active: leanContext,
+      onToggle: setLeanContext,
+    },
+    ...SKILLS
+      .filter(s => s.trigger === 'toggle' && (!s.available || s.available({ pocketbaseUrl: pocketbaseConn?.base_url })))
+      .map(s => ({
+        id: s.id,
+        label: s.label,
+        description: s.description,
+        active: activeSkillIds.includes(s.id),
+        onToggle: (on: boolean) => toggleSkill(s.id, on),
+      })),
+  ];
 
   // Sync persisted theme with the HTML data-theme attribute on load
   useEffect(() => {
@@ -447,6 +458,7 @@ export default function App() {
       run: () => handleSelectSession(s.id),
     })),
     { id: 'toggle-chat-mode', section: 'Chat', label: chatMode === 'build' ? 'Switch to Discuss mode' : 'Switch to Build mode', keywords: 'plan question build discuss', run: () => setChatMode(chatMode === 'build' ? 'discuss' : 'build') },
+    { id: 'toggle-lean-context', section: 'Chat', label: leanContext ? 'Send harness notes to the model' : 'Lean context: stop sending harness notes to the model', keywords: 'context tokens small local model notes errors', run: () => setLeanContext(!leanContext) },
     { id: 'source-ship', section: 'Ship', label: 'Open History & Ship', keywords: 'deploy git commit push pull snapshot revert undo', run: () => window.dispatchEvent(new CustomEvent('monastery:open-source-ship')) },
     { id: 'deploy', section: 'Ship', label: 'Deploy (Self-Host Wizard)', hint: 'Ctrl+Shift+D', keywords: 'dokploy coolify docker', run: () => setIsWizardOpen(true) },
     { id: 'toggle-sidebar', section: 'Layout', label: `${sidebarCollapsed ? 'Show' : 'Hide'} file tree`, run: toggleSidebar },

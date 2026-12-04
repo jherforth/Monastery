@@ -32,6 +32,10 @@ interface AppStore extends AppState {
   /** The user's chosen model id (validated against the live model list before use). */
   selectedModelId: string | null;
   setSelectedModelId: (id: string | null) => void;
+  /** Lean context: keep the harness's own notes (wrote / edit failed / errors) out of the
+   *  model's context — for small local models short on context. Off = notes are sent. */
+  leanContext: boolean;
+  setLeanContext: (on: boolean) => void;
   updatePaneLayout: (layout: { chat: number; editor: number; preview: number }) => void;
   setResourceUsage: (usage: { cpu: number; memory: number; gpu?: number }) => void;
   
@@ -128,7 +132,10 @@ export const useAppStore = create<AppStore>()(
 
       selectedModelId: null,
       setSelectedModelId: (id) => set({ selectedModelId: id }),
-      
+
+      leanContext: false,
+      setLeanContext: (on) => set({ leanContext: on }),
+
       updatePaneLayout: (layout) => set({ paneLayout: layout }),
       
       setResourceUsage: (usage) => set((state) => ({
@@ -169,6 +176,7 @@ export const useAppStore = create<AppStore>()(
         previewCollapsed: state.previewCollapsed,
         editorCollapsed: state.editorCollapsed,
         selectedModelId: state.selectedModelId,
+        leanContext: state.leanContext,
         endpoints: state.endpoints,
       }),
     }

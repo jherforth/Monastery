@@ -115,6 +115,7 @@ export function useChatOrchestrator(deps: ChatOrchestratorDeps) {
           instructions: buildSkillInstructions(activeSkillIds, { pocketbaseUrl: pocketbaseBaseUrl }),
           open_file: openFile,
           working_set: [...workingSetRef.current],
+          include_notes: !useAppStore.getState().leanContext,
           ...body,
         }),
       });
